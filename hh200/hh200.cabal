@@ -5,7 +5,7 @@ cabal-version: 1.12
 -- see: https://github.com/sol/hpack
 
 name:           hh200
-version:        0.0.1
+version:        0.1.0
 synopsis:       Statically-checked DSL for testing HTTP servers
 description:    Please see the README on GitHub at <https://github.com/tbmreza/hh200#readme>
 category:       Language

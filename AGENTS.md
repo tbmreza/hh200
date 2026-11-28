@@ -58,13 +58,6 @@ Checked against the code at `6b4d5eb` (Nov 2026).
 
 ### Docs
 
-6. **The versions disagree:** `package.yaml` (and `hh200.cabal`) and `releases/create-deb.sh` say
-   `0.0.1`, `hh200/CHANGELOG.md` has a placeholder `0.1.0.0 - YYYY-MM-DD`, and the README's
-   packaging example uses `v0.1.0`. But `v0.1.0` is already released: the git tag, the npm
-   `package.json` and the AUR `PKGBUILD` all say `0.1.0`. So `0.0.1` everywhere would put the
-   package behind a published release. The likely fix is `0.1.0` in `package.yaml`, `hh200.cabal`
-   and `create-deb.sh`, and a dated `0.1.0` entry in the CHANGELOG (the PVP allows three-part
-   versions). The owner has to confirm.
 8. **`stack test --test-arguments "--pattern Script"` in the README** matches no test. Use a real
    group name from `hh200/test/Spec.hs`.
 

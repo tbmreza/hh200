@@ -35,6 +35,9 @@ import           Data.Text.Encoding (decodeUtf8)
 import           System.IO (Handle, hFlush, hIsEOF, hSetBinaryMode, stdin, stdout)
 import           System.IO.Error (isDoesNotExistError)
 
+import           Data.Version (showVersion)
+import qualified Paths_hh200
+
 import           Hh200.Control (controlSocketPath, controlSocketWriter)
 import           Hh200.Types (SrcSpan (..))
 import qualified Hh200.Validate as Validate
@@ -154,7 +157,7 @@ initializeResult obj =
             ]
         , "serverInfo" .= object
             [ "name" .= ("hh200-mcp" :: Text)
-            , "version" .= ("0.0.1" :: Text)
+            , "version" .= showVersion Paths_hh200.version
             ]
         ]
 

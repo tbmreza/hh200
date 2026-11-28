@@ -5,7 +5,7 @@ set -e
 # Assumes it is run from the repo root and hh200/package.yaml exists
 
 BINARY_PATH=${1:-"$(find .stack-work -type f -name hh200 | head -n 1)"}
-VERSION=${2:-"0.0.1"}
+VERSION=${2:-"0.1.0"}
 ARCH=${3:-"amd64"}
 
 if [ -z "$BINARY_PATH" ] || [ ! -f "$BINARY_PATH" ]; then

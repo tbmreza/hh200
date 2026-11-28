@@ -8,4 +8,9 @@ and this project adheres to the
 
 ## Unreleased
 
-## 0.1.0.0 - YYYY-MM-DD
+## 0.1.0 - 2026-08-17
+
+The `v0.1.0` GitHub release, a Linux x86_64 binary. The npm package
+`@mauikut/hh200` and the AUR package `hh200-bin` ship this binary. Its
+`hh200 --version` prints `0.0.1`: the package version wasn't bumped for
+the release.
