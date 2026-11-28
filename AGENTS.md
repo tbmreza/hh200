@@ -61,7 +61,6 @@ Checked against the code at `6b4d5eb` (Nov 2026).
 6. **The versions disagree:** `package.yaml` says `0.0.1`, `hh200/CHANGELOG.md` has a placeholder
    `0.1.0.0 - YYYY-MM-DD` and claims the PVP (four-part versions), and the README's packaging
    example uses `v0.1.0`. Needs the owner to pick the version.
-7. **The README diagram leaves out the "Dashboard Server"** that the bullet list below it names.
 8. **`stack test --test-arguments "--pattern Script"` in the README** matches no test. Use a real
    group name from `hh200/test/Spec.hs`.
 
