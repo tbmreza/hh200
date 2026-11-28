@@ -437,7 +437,7 @@ testStaticAnyDirectory = testCase "prod serves the SPA when started outside hh20
 
         rScript <- getLbs mgr port script
         assertStatus 200 rScript
-        assertEqual ("content type of " ++ script) (Just "text/javascript") (headerValue "Content-Type" rScript)
+        assertEqual ("content type of " ++ script) (Just "application/javascript") (headerValue "Content-Type" rScript)
 
         rEscape <- getLbs mgr port "/_app/../../package.yaml"
         assertBool "no file outside min/ is served"
