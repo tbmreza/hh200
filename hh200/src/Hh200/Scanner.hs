@@ -18,7 +18,6 @@ import qualified System.Info as Info
 import           Control.Monad.Trans.Except (runExceptT)
 import           Control.Exception (try, IOException)
 
-import qualified Data.ByteString.Lazy.Char8 as L8
 import           Data.Char (toLower)
 import           Data.List (isInfixOf, isPrefixOf)
 import           Data.Text (Text)
@@ -60,7 +59,7 @@ class Analyze a where
 instance Analyze Snippet where
     analyze :: Snippet -> IO (Either String Script)
     analyze (Snippet s) =
-        case scanSafe (L8.unpack s) of
+        case scanSafe (Text.unpack s) of
             Left e -> pure (Left (lexErrorMsg e))
             Right tokens -> fmap (either (Left . fst) Right) (parseTokens tokens)
 

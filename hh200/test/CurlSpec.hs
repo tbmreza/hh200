@@ -29,7 +29,6 @@ import           System.Environment (lookupEnv)
 import           System.IO.Unsafe (unsafePerformIO)
 import           Text.Read (readMaybe)
 import qualified Data.ByteString.Char8 as C8
-import qualified Data.ByteString.Lazy.Char8 as L8
 
 import qualified Network.HTTP.Client as HC
 
@@ -41,6 +40,7 @@ import           CurlTest.Types
 import           CurlTest.Parse (parseCurlTest)
 import           CurlTest.Preprocess (renderReply, substitute)
 import           CurlTest.Translate (translate, tokenize)
+import qualified Data.Text as T
 
 spec :: TestTree
 spec = testGroup "curl" (unsafePerformIO buildTests)
@@ -195,7 +195,7 @@ loadExample port examplesDir n = do
             let rewritten = replaceAll "127.0.0.1:18081"
                                        ("127.0.0.1:" ++ show port)
                                        source
-            analyzed <- analyze (Snippet (L8.pack rewritten))
+            analyzed <- analyze (Snippet (T.pack rewritten))
             case analyzed of
                 Left err -> assertFailure ("invalid generated example " ++ path ++ ": " ++ err)
                 Right script -> pure script

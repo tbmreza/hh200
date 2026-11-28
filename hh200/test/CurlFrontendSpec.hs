@@ -7,7 +7,6 @@ module CurlFrontendSpec (spec, resendSnippet) where
 import           Test.Tasty
 import           Test.Tasty.HUnit
 
-import qualified Data.ByteString.Lazy.Char8 as L8
 import qualified Data.HashMap.Strict as HM
 import           Data.List (isInfixOf)
 import qualified Data.Text as Text
@@ -262,7 +261,7 @@ emitTests = testGroup "--emit-hhs"
     [ testCase "the Resend snippet emits .hhs that parses back to the same request" $ do
         (ci, _) <- lowered (resendSnippet "https://api.resend.com/emails")
         text <- either (\e -> assertFailure e >> fail "unreachable") pure (emitHhs ci)
-        r <- analyze (Snippet (L8.pack text))
+        r <- analyze (Snippet (Text.pack text))
         case r of
             Left err -> assertFailure ("emitted .hhs doesn't parse: " ++ err ++ "\n" ++ text)
             Right script -> case callItems script of

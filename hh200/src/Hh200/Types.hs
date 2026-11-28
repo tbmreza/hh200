@@ -48,7 +48,6 @@ module Hh200.Types
     , mkScript, mkCallItem
     ) where
 
-import qualified Data.ByteString.Lazy.Char8 as L8
 import           Data.Function (on)
 import qualified Data.HashMap.Strict as HM
 import           Data.List (sortBy)
@@ -78,7 +77,9 @@ newtype UrlString = UrlString String
 expectUrl :: String -> UrlString
 expectUrl s = UrlString s
 
-newtype Snippet = Snippet L8.ByteString
+-- | Script source held in memory (as opposed to a file path), e.g. the text
+-- of an LSP buffer or a script generated from a curl snippet.
+newtype Snippet = Snippet Text
 
 -- Cookie is a native concept in BEL.
 newtype RhsDict = RhsDict (HM.HashMap Text [BEL.Part])

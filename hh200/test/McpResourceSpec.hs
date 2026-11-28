@@ -19,7 +19,6 @@ import Data.Aeson.Key (fromText)
 import qualified Data.Aeson.KeyMap as KM
 import qualified Data.ByteString.Char8 as C8
 import qualified Data.ByteString.Lazy as BL
-import qualified Data.ByteString.Lazy.Char8 as L8
 import Data.Text (Text)
 import qualified Data.Text as T
 
@@ -52,7 +51,7 @@ driftTest = do
     assertBool "resource must contain at least 3 hhs examples" (length blocks >= 3)
 
     forM_ blocks $ \block -> do
-        res <- Scanner.analyze (Snippet (L8.pack (T.unpack block)))
+        res <- Scanner.analyze (Snippet block)
         case res of
             Right _ -> pure ()
             Left err -> assertFailure $

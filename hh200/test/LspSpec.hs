@@ -6,12 +6,12 @@ import Data.List (isInfixOf)
 
 import Hh200.Scanner as Hh
 import Hh200.Types (Script, Snippet(..), SrcSpan(..), Diagnostic(..), CallItem(..), RequestSpec(..), callItems, ciRequestSpec, rqMethod, rqBody)
-import qualified Data.ByteString.Lazy.Char8 as L8
+import qualified Data.Text as T
 
 -- | Lex and parse an inline script into its indexed 'Script'.
 parseScript :: String -> IO Script
 parseScript input = do
-    res <- Hh.analyze (Snippet (L8.pack input))
+    res <- Hh.analyze (Snippet (T.pack input))
     case res of
         Right s -> pure s
         Left err -> assertFailure ("parse failed: " ++ err)

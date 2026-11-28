@@ -33,7 +33,6 @@ import           Data.Maybe (fromMaybe)
 import           Data.Text (Text, pack)
 import           Data.Version (showVersion)
 import           Database.SQLite.Simple (Connection)
-import qualified Data.ByteString.Char8 as C8
 import qualified Data.ByteString.Lazy as BL
 
 
@@ -380,7 +379,7 @@ go args@Args { duration = 1, call = False, source = Just path } = do
 -- Inline program execution.
 -- hh200 --call "GET http://localhost:9999/health"
 go args@Args { call = True, source = Just snip } = do
-    analyzed <- Scanner.analyze (Snippet (BL.fromStrict (C8.pack snip)))
+    analyzed <- Scanner.analyze (Snippet (pack snip))
     case analyzed of
         Right script -> goMode script args
         Left err -> do

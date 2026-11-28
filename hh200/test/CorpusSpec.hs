@@ -8,7 +8,6 @@ module CorpusSpec (spec) where
 
 import           Control.Monad (filterM, forM)
 import           Data.List (isPrefixOf, isSuffixOf, sort)
-import qualified Data.ByteString.Lazy.Char8 as L8
 import           System.Directory (doesDirectoryExist, listDirectory)
 import           System.FilePath ((</>))
 import           System.IO (IOMode (ReadMode), hGetContents, hSetEncoding, utf8, withFile)
@@ -18,6 +17,7 @@ import           Test.Tasty.HUnit
 
 import           Hh200.Scanner (analyze)
 import           Hh200.Types (Snippet (..))
+import qualified Data.Text as T
 
 -- | Relative to the package directory, which is where @stack test@ runs.
 examplesRoot :: FilePath
@@ -51,7 +51,7 @@ grammarDocTests = do
 
 assertParses :: String -> String -> Assertion
 assertParses label src = do
-    r <- analyze (Snippet (L8.pack src))
+    r <- analyze (Snippet (T.pack src))
     case r of
         Right _  -> pure ()
         Left err -> assertFailure (label ++ " does not parse: " ++ err ++ "\n---\n" ++ src)

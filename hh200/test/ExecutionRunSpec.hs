@@ -55,6 +55,7 @@ fixtureApp = do
         S.text "short and stout"
     S.get "/empty" $ S.raw ""
     S.get "/tricky" $ S.json (object ["t" .= trickyText])
+    S.get "/utf8" $ S.json (object ["s" .= utf8Subject])
     -- Echoes what the request carried, so scripts can assert on it with the
     -- usual JSON-subset body check.
     S.post "/echo" $ do
@@ -95,7 +96,7 @@ runOn src = do
     app <- S.scottyApp fixtureApp
     testWithApplication (pure app) $ \port -> do
         let rendered = replace "PORT" (show port) src
-        parsed <- analyze (Snippet (L8.pack rendered))
+        parsed <- analyze (Snippet (Text.pack rendered))
         case parsed of
             Left err -> assertFailure ("fixture script does not parse: " ++ err ++ "\n" ++ rendered)
                         >> pure (Other "unparsed")
@@ -201,6 +202,20 @@ spec = testGroup "Execution (end-to-end verdicts)"
               ++ "\"}\nHTTP 200\n{\"subjectOk\": true}\n"
           assertEqual "outcome" Ok got
       ]
+  , testGroup "non-Latin-1 text"
+      [ -- The script reaches the scanner through 'Snippet', not a file.
+        expect Ok "an in-memory script keeps a non-Latin-1 request body"
+          ("POST http://127.0.0.1:PORT/echo\n{\"subject\": \"" ++ Text.unpack utf8Subject
+           ++ "\"}\nHTTP 200\n{\"subjectOk\": true}\n")
+      , testCase "an expected body with non-Latin-1 text matches the same response" $ do
+          got <- runFileOn $
+              "GET http://127.0.0.1:PORT/utf8\nHTTP 200\n{\"s\": \"" ++ Text.unpack utf8Subject ++ "\"}\n"
+          assertEqual "outcome" Ok got
+      , testCase "an expected body with different non-Latin-1 text fails" $ do
+          got <- runFileOn
+              "GET http://127.0.0.1:PORT/utf8\nHTTP 200\n{\"s\": \"caf\233 \10007\"}\n"
+          assertEqual "outcome" AssertFail got
+      ]
   , phase1Tests
   , phase2Tests
   , testGroup "transport"
@@ -239,7 +254,7 @@ runWith inputs src = do
     app <- S.scottyApp fixtureApp
     testWithApplication (pure app) $ \port -> do
         let rendered = replace "PORT" (show port) src
-        parsed <- analyze (Snippet (L8.pack rendered))
+        parsed <- analyze (Snippet (Text.pack rendered))
         case parsed of
             Left err -> assertFailure ("fixture script does not parse: " ++ err ++ "\n" ++ rendered)
                         >> pure (Other "unparsed")
