@@ -71,8 +71,6 @@ Checked against the code at `6b4d5eb` (Nov 2026).
 
 ### Repo hygiene
 
-11. **Tracked files that shouldn't be:** `hh200/trash.out` and
-    `experiments/ocapi/target/{.rustc_info.json,.rustdoc_fingerprint.json,CACHEDIR.TAG}`.
 12. **`hh200/next.hhs` isn't a valid script** (`POST` without a URL), and `CorpusSpec` only covers
     `examples/`. Fix it or delete it.
 13. **`hh200/post_json.hhs` is byte-identical to `examples/post_json.hhs`.** Delete it.
