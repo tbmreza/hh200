@@ -3,8 +3,26 @@ set -euo pipefail
 
 # ---- config -----------------------------------------------------------
 BIN_NAME="hh200"
-TARGET_ARCH="linux-x86_64"
 # -------------------------------------------------------------------------
+
+# The platform the binary was built for, as <os>-<arch>. Linux on x86_64 is
+# "linux-x86_64", the name install.sh, the npm package and the AUR package
+# download. HH200_TARGET_ARCH overrides it.
+detect_target_arch() {
+  local os arch
+  case "$(uname -s)" in
+    Linux)  os="linux" ;;
+    Darwin) os="macos" ;;
+    *)      os="$(uname -s | tr "[:upper:]" "[:lower:]")" ;;
+  esac
+  case "$(uname -m)" in
+    x86_64 | amd64)  arch="x86_64" ;;
+    aarch64 | arm64) arch="aarch64" ;;
+    *)               arch="$(uname -m)" ;;
+  esac
+  echo "${os}-${arch}"
+}
+TARGET_ARCH="${HH200_TARGET_ARCH:-$(detect_target_arch)}"
 
 VERSION="${1:-${HH200_VERSION:-}}"
 if [ -z "${VERSION}" ]; then

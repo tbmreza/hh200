@@ -1,9 +1,10 @@
 {-# LANGUAGE OverloadedStrings #-}
 
 -- | Behaviour of @package-release.sh@ that any fix to it must preserve:
--- version argument handling, the tarball layout (binary + README), and a
--- checksum that verifies. @stack@ is replaced with a stub on @PATH@ so the
--- script packages a fake binary without a real build.
+-- version argument handling, the tarball layout (binary + README), the
+-- target arch in its name, and a checksum that verifies. @stack@ (and, for
+-- the arch tests, @uname@) is replaced with a stub on @PATH@ so the script
+-- packages a fake binary without a real build.
 module ReleaseScriptSpec (spec) where
 
 import           Control.Exception (bracket)
@@ -25,6 +26,8 @@ spec = testGroup "package-release.sh"
   , testChecksumVerifies
   , testShipsLicense
   , testRefusesWithoutLicense
+  , testGroup "target arch from uname" (map testArchFromUname archTable)
+  , testArchOverride
   ]
 
 -- | A scratch workspace: @work/@ is the cwd the script runs in (with a
@@ -150,3 +153,58 @@ testRefusesWithoutLicense = testCase "no LICENSE anywhere: refuses to package" $
     (code, _, err) <- runScript ws { wsScript = isolated </> "package-release.sh" } [] ["v9.9.9"]
     assertBool "non-zero exit" (code /= ExitSuccess)
     assertBool ("explains why: " ++ err) ("LICENSE" `isInfixOf` err)
+
+-- | @uname -s@, @uname -m@, and the <os>-<arch> the tarball must be named with.
+-- Linux on x86_64 must stay "linux-x86_64": install.sh, the npm package and
+-- the AUR package download that name.
+archTable :: [(String, String, String)]
+archTable =
+    [ ("Linux", "x86_64", "linux-x86_64")
+    , ("Linux", "aarch64", "linux-aarch64")
+    , ("Darwin", "arm64", "macos-aarch64")
+    , ("Darwin", "x86_64", "macos-x86_64")
+    ]
+
+-- | Put a @uname@ on the workspace's PATH that answers @-s@ and @-m@.
+stubUname :: Ws -> String -> String -> IO ()
+stubUname ws os machine = do
+    let f = wsRoot ws </> "fakebin" </> "uname"
+    writeFile f $ unlines
+        [ "#!/bin/sh"
+        , "case \"$1\" in"
+        , "  -s) echo '" ++ os ++ "' ;;"
+        , "  -m) echo '" ++ machine ++ "' ;;"
+        , "  *) exit 1 ;;"
+        , "esac"
+        ]
+    getPermissions f >>= setPermissions f . setOwnerExecutable True
+
+-- | The tarball, its checksum and its top directory all carry the arch.
+assertNamedFor :: Ws -> String -> IO ()
+assertNamedFor ws arch = do
+    let name = "hh200-v9.9.9-" ++ arch
+        tarball = wsWork ws </> "dist" </> (name ++ ".tar.gz")
+    tarballThere <- doesFileExist tarball
+    entries <- listDirectory (wsWork ws </> "dist")
+    assertBool ("expected " ++ name ++ ".tar.gz in " ++ show entries) tarballThere
+    sumThere <- doesFileExist (tarball ++ ".sha256")
+    assertBool "checksum named for the same arch" sumThere
+    listing <- lines <$> readProcess "tar" ["-tzf", tarball] ""
+    assertBool ("top dir is " ++ name ++ ": " ++ show listing)
+        (all (\e -> (name ++ "/") `isPrefixOf` e || e == name) listing)
+
+testArchFromUname :: (String, String, String) -> TestTree
+testArchFromUname (os, machine, arch) = testCase (os ++ " " ++ machine ++ " -> " ++ arch) $
+    withWorkspace $ \ws -> do
+        stubUname ws os machine
+        (code, out, err) <- runScript ws [] ["v9.9.9"]
+        assertEqual ("exit (stderr: " ++ err ++ ")") ExitSuccess code
+        assertBool ("announces the arch: " ++ out) (("(" ++ arch ++ ")") `isInfixOf` out)
+        assertNamedFor ws arch
+
+testArchOverride :: TestTree
+testArchOverride = testCase "HH200_TARGET_ARCH overrides uname" $ withWorkspace $ \ws -> do
+    stubUname ws "Linux" "x86_64"
+    (code, _, err) <- runScript ws [("HH200_TARGET_ARCH", "linux-musl-x86_64")] ["v9.9.9"]
+    assertEqual ("exit (stderr: " ++ err ++ ")") ExitSuccess code
+    assertNamedFor ws "linux-musl-x86_64"
