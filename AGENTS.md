@@ -58,8 +58,6 @@ Checked against the code at `6b4d5eb` (Nov 2026).
 
 ### Docs
 
-5. **The README's ADR "For review" table lists `totalRequests` as open**; `Runner.hs` implements
-   it. Remove that row. The table's other row (one concurrent run) stays until fix 4 lands.
 6. **The versions disagree:** `package.yaml` says `0.0.1`, `hh200/CHANGELOG.md` has a placeholder
    `0.1.0.0 - YYYY-MM-DD` and claims the PVP (four-part versions), and the README's packaging
    example uses `v0.1.0`. Needs the owner to pick the version.

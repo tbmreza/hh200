@@ -245,6 +245,7 @@ under [For review](#for-review).
 | Case-insensitive header keys               | Header maps keyed by `CaseInsensitive.CI ByteString`.                      | `src/Hh200/Execution.hs`                                 |
 | Runtime host info collection               | hostname/os/arch/uptime gathered for debugging leads.                      | `src/Hh200/Scanner.hs`                                   |
 | Single-machine load (distributed = v2)     | Distributed load generation deferred to a future version 2.                | README diagram                                           |
+| `totalRequests` in a run plan                | `nvu × length (callItems script)` for single-shot runs; unknown for timed runs (needs the rate limit). | `src/Hh200/Runner.hs` `planOk`                           |
 | Script and file path policy                | Dashboard runs only read scripts, and files those scripts name (`file,`/`base64-file,`), under `HH200_SCRIPT_ROOT`, checked after `canonicalizePath`. The CLI isn't confined. | `src/Hh200/Runner.hs`, `src/Hh200/Inputs.hs`             |
 
 ### For review
@@ -257,4 +258,3 @@ Open design decisions for the Run screen (start-a-run-from-the-server) vertical 
 | Rate-limit source & precedence | `--rate` flag + optional script-header key; precedence `env > flag > header > default (unlimited)` | No rate limit exists today, so the plan endpoint returns "unknown" until this lands. |
 | Concurrent runs | One at a time; `409` if a run is already `running` | Prevents parallel load tests but matches the single `RunState` model. |
 | Run name uniqueness | Non-unique; auto-generate when blank | Possible display ambiguity vs. blocking re-runs. |
-| `totalRequests` semantics | `nvu × length (callItems script)` for single-shot | More accurate than `nvu`, but requires counting parsed `CallItem`s. |
