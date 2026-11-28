@@ -66,7 +66,6 @@ Checked against the code at `6b4d5eb` (Nov 2026).
 7. **The README diagram leaves out the "Dashboard Server"** that the bullet list below it names.
 8. **`stack test --test-arguments "--pattern Script"` in the README** matches no test. Use a real
    group name from `hh200/test/Spec.hs`.
-9. **The README lists php as a development dependency**; nothing uses it.
 
 ### Repo hygiene
 

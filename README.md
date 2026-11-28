@@ -171,7 +171,6 @@ URL fragments agree with https://hurl.dev/docs/hurl-file.html#special-characters
 
 ### Development dependencies
 - shelltestrunner (https://github.com/simonmichael/shelltestrunner latest github release: 1.11)
-- php (latest debian stable: 8.4)
 
 #### Database seeding
 
