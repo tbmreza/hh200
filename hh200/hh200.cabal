@@ -75,6 +75,7 @@ library
     , keys
     , lens
     , lsp
+    , mime-types
     , mtl
     , network
     , network-uri >=2.6 && <3
@@ -95,7 +96,7 @@ library
     , unordered-containers
     , uuid
     , vector
-    , wai-middleware-static
+    , wai
     , yaml
   default-language: Haskell2010
 

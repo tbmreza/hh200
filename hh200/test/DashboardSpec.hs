@@ -17,7 +17,7 @@ import           Network.HTTP.Types.Status (statusCode)
 import           Network.Socket
 import qualified Network.Socket.ByteString as NBS
 import           Network.Wai.Handler.Warp (testWithApplication)
-import           System.Directory (getTemporaryDirectory, removeFile)
+import           System.Directory (getTemporaryDirectory, listDirectory, removeFile, withCurrentDirectory)
 import           System.Environment (setEnv, unsetEnv)
 import           System.IO (hClose, openTempFile)
 import           System.Timeout (timeout)
@@ -153,6 +153,7 @@ spec = testGroup "Dashboard"
   , testSseFramesAreJson
   , testStaticProd
   , testStaticHashedAsset
+  , testStaticAnyDirectory
   , testStaticDev
   ]
 
@@ -418,3 +419,28 @@ testStaticHashedAsset = testCase "prod serves SvelteKit build assets under /_app
         resp <- getLbs mgr port "/_app/version.json"
         assertStatus 200 resp
         assertBodyContains "\"version\"" resp
+
+-- | The SPA is compiled into the binary, so it is served whatever directory
+-- the dashboard starts in, with a content type from each file's extension.
+testStaticAnyDirectory :: TestTree
+testStaticAnyDirectory = testCase "prod serves the SPA when started outside hh200/" $ do
+    entries <- listDirectory "min/_app/immutable/entry"
+    script <- case [ e | e <- entries, ".js" `isSuffixOfS` e ] of
+        (e:_) -> pure ("/_app/immutable/entry/" ++ e)
+        [] -> assertFailure "no entry script in min/_app/immutable/entry" >> pure ""
+    tmp <- getTemporaryDirectory
+    withCurrentDirectory tmp $ withDashboard False $ \mgr port -> do
+        rRoot <- getLbs mgr port "/"
+        assertStatus 200 rRoot
+        assertBodyContains "<!doctype html>" rRoot
+        assertEqual "SPA content type" (Just "text/html; charset=utf-8") (headerValue "Content-Type" rRoot)
+
+        rScript <- getLbs mgr port script
+        assertStatus 200 rScript
+        assertEqual ("content type of " ++ script) (Just "text/javascript") (headerValue "Content-Type" rScript)
+
+        rEscape <- getLbs mgr port "/_app/../../package.yaml"
+        assertBool "no file outside min/ is served"
+            (not (BS.isInfixOf "dependencies:" (BL.toStrict (HC.responseBody rEscape))))
+  where
+    isSuffixOfS suf s = reverse suf == take (length suf) (reverse s)

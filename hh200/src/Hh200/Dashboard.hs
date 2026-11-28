@@ -1,5 +1,6 @@
 {-# LANGUAGE OverloadedStrings #-}
 {-# LANGUAGE ScopedTypeVariables #-}
+{-# LANGUAGE TemplateHaskell #-}
 
 module Hh200.Dashboard
   ( startServer
@@ -12,12 +13,19 @@ module Hh200.Dashboard
 import           Control.Concurrent (threadDelay)
 import           Control.Monad (forever, unless)
 import           Control.Monad.IO.Class (liftIO)
+import qualified Data.ByteString as BS
 import qualified Data.ByteString.Builder as B
 import qualified Data.ByteString.Lazy as BL
 import           Data.Aeson (object, encode, (.=), eitherDecode, Value(..))
-import           Data.Text (unpack)
-import           Network.HTTP.Types.Status (status404, status400, status409, status422, status500)
-import           Network.Wai.Middleware.Static (staticPolicy, addBase)
+import           Data.FileEmbed (embedDir, embedFile, makeRelativeToProject)
+import qualified Data.HashMap.Strict as HM
+import           Data.Text (Text, unpack)
+import qualified Data.Text as Text
+import           Network.HTTP.Types.Header (hContentType)
+import           Network.HTTP.Types.Method (methodGet, methodHead)
+import           Network.HTTP.Types.Status (status200, status404, status400, status409, status422, status500)
+import           Network.Mime (defaultMimeLookup)
+import qualified Network.Wai as Wai
 import           System.Environment (lookupEnv)
 import           Web.Scotty (ScottyM, scotty, regex, pathParam)
 import qualified Web.Scotty as Server
@@ -54,7 +62,7 @@ startServer portStr = do
 dashboardRoutes :: Bool -> ScottyM ()
 dashboardRoutes isDev = do
     unless isDev $
-        Server.middleware (staticPolicy (addBase "min"))
+        Server.middleware embeddedStatic
 
     Server.get "/api/runs" $ do
         conn <- liftIO initDb
@@ -147,6 +155,37 @@ dashboardRoutes isDev = do
 
     -- Catch-all GET for SvelteKit pages routes.
     Server.get (regex "(.*)") $
-        unless isDev (Server.file "min/200.html")
+        unless isDev $ do
+            Server.setHeader "Content-Type" "text/html; charset=utf-8"
+            Server.raw (BL.fromStrict spaIndex)
 
+--------------------------------------------------------------------------------
+-- The SPA, embedded
+--------------------------------------------------------------------------------
+-- The SvelteKit build (`npm run upstream` in `live/`) lands in `hh200/min/` and
+-- is compiled into the binary, so the dashboard works whatever directory it is
+-- started from. GHC tracks each embedded file, so changing one rebuilds this
+-- module; if a rebuild misses files the frontend build added, touch this file.
 
+-- | Every file under @min/@, keyed by its path relative to it
+-- (@_app/version.json@).
+spaFiles :: HM.HashMap Text BS.ByteString
+spaFiles = HM.fromList
+    [ (Text.pack path, bytes) | (path, bytes) <- $(makeRelativeToProject "min" >>= embedDir) ]
+
+-- | The SPA's fallback page, served for every GET that is neither a file
+-- under @min/@ nor an API route.
+spaIndex :: BS.ByteString
+spaIndex = $(makeRelativeToProject "min/200.html" >>= embedFile)
+
+-- | Answer a GET or HEAD for a file under @min/@ from 'spaFiles', with a
+-- content type from its extension, and pass every other request on. Only
+-- exact paths match, so @..@ segments can't reach outside the embedded tree.
+embeddedStatic :: Wai.Middleware
+embeddedStatic app req respond
+    | Wai.requestMethod req `elem` [methodGet, methodHead]
+    , Just bytes <- HM.lookup path spaFiles
+    = respond $ Wai.responseLBS status200 [(hContentType, defaultMimeLookup path)] (BL.fromStrict bytes)
+    | otherwise = app req respond
+  where
+    path = Text.intercalate "/" (Wai.pathInfo req)
