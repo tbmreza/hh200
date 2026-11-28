@@ -67,7 +67,6 @@ Checked against the code at `6b4d5eb` (Nov 2026).
 8. **`stack test --test-arguments "--pattern Script"` in the README** matches no test. Use a real
    group name from `hh200/test/Spec.hs`.
 9. **The README lists php as a development dependency**; nothing uses it.
-10. **README typos:** "act a the runner"; "distributed as single binary".
 
 ### Repo hygiene
 

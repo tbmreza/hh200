@@ -2,7 +2,7 @@
 
 [![CI](https://github.com/tbmreza/hh200/actions/workflows/ci.yml/badge.svg)](https://github.com/tbmreza/hh200/actions/workflows/ci.yml)
 
-hh200 is distributed as single binary, e.g. `npm install -g @mauikut/hh200`.
+hh200 is distributed as a single binary, e.g. `npm install -g @mauikut/hh200`.
 
 ```
 +--------------------------------------------------+
@@ -156,7 +156,7 @@ grafana/k6 https://github.com/grafana/k6
 </summary>
 Load testing engine providing JavaScript programming interface. To fully
 live the term "load testing" (say, 6-digit number of virtual users), it can
-act a the runner in an orchestrated, distributed load testing grid to
+act as the runner in an orchestrated, distributed load testing grid to
 generate the traffic.
 </details>
 
