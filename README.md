@@ -134,7 +134,7 @@ auto-skipped by the parser (unsupported `<server>`/`<features>`/`<command>`).
 ### Running
 
 ```
-stack test --test-arguments "--pattern '\$2 == \"curl\"'"  # the vendored curl suite (CurlSpec)
+stack test --test-arguments "--pattern CurlTest"  # the curl test parser/translator, no server needed
 make curl-tests          # build hh200+ocapi, start the replay server, run the curl suite
 make sync-curl-tests     # refresh vendored data from the pinned upstream tag
 npx @modelcontextprotocol/inspector "$(stack exec -- which hh200)" --mcp-stdio
