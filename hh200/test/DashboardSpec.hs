@@ -17,7 +17,8 @@ import           Network.HTTP.Types.Status (statusCode)
 import           Network.Socket
 import qualified Network.Socket.ByteString as NBS
 import           Network.Wai.Handler.Warp (testWithApplication)
-import           System.Directory (getTemporaryDirectory, removeFile)
+import           Data.List (isSuffixOf)
+import           System.Directory (getTemporaryDirectory, listDirectory, removeFile, withCurrentDirectory)
 import           System.Environment (setEnv, unsetEnv)
 import           System.IO (hClose, openTempFile)
 import           System.Timeout (timeout)
@@ -154,6 +155,7 @@ spec = testGroup "Dashboard"
   , testStaticProd
   , testStaticHashedAsset
   , testStaticDev
+  , testStaticOutsideProject
   ]
 
 testRunsEmpty :: TestTree
@@ -411,6 +413,28 @@ collectFrames br n = go BS.empty []
                     if BS.null chunk
                         then pure (reverse acc)
                         else go (buf <> chunk) acc
+
+-- | The SPA is embedded in the binary, so the dashboard serves it whatever the
+-- working directory, with a content type browsers accept for module scripts.
+testStaticOutsideProject :: TestTree
+testStaticOutsideProject = testCase "prod serves the embedded SPA outside hh200/" $ do
+    tmp <- getTemporaryDirectory
+    js <- filter (".js" `isSuffixOf`) <$> listDirectory "min/_app/immutable/entry"
+    jsName <- case js of
+        (f:_) -> pure f
+        []    -> assertFailure "no JS entry in min/_app/immutable/entry" >> pure ""
+    withCurrentDirectory tmp $ withDashboard False $ \mgr port -> do
+        rRoot <- getLbs mgr port "/some/client/route"
+        assertStatus 200 rRoot
+        assertBodyContains "<!doctype html>" rRoot
+        rVersion <- getLbs mgr port "/_app/version.json"
+        assertStatus 200 rVersion
+        assertBodyContains "\"version\"" rVersion
+        rJs <- getLbs mgr port ("/_app/immutable/entry/" ++ jsName)
+        assertStatus 200 rJs
+        let ct = lookup (CI.mk "Content-Type") (HC.responseHeaders rJs)
+        assertBool ("JS content type, got " ++ show ct)
+            (ct `elem` [Just "text/javascript", Just "application/javascript"])
 
 testStaticHashedAsset :: TestTree
 testStaticHashedAsset = testCase "prod serves SvelteKit build assets under /_app" $ do

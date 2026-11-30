@@ -1,5 +1,6 @@
 {-# LANGUAGE OverloadedStrings #-}
 {-# LANGUAGE ScopedTypeVariables #-}
+{-# LANGUAGE TemplateHaskell #-}
 
 module Hh200.Dashboard
   ( startServer
@@ -12,12 +13,19 @@ module Hh200.Dashboard
 import           Control.Concurrent (threadDelay)
 import           Control.Monad (forever, unless)
 import           Control.Monad.IO.Class (liftIO)
+import qualified Data.ByteString as BS
 import qualified Data.ByteString.Builder as B
 import qualified Data.ByteString.Lazy as BL
 import           Data.Aeson (object, encode, (.=), eitherDecode, Value(..))
+import           Data.FileEmbed (embedDir, makeRelativeToProject)
+import           Data.List (intercalate)
+import qualified Data.HashMap.Strict as Map
 import           Data.Text (unpack)
+import qualified Data.Text as T
 import           Network.HTTP.Types.Status (status404, status400, status409, status422, status500)
-import           Network.Wai.Middleware.Static (staticPolicy, addBase)
+import           Network.HTTP.Types (hContentType, methodGet, methodHead, status200)
+import           Network.Mime (defaultMimeLookup)
+import           Network.Wai (Middleware, pathInfo, requestMethod, responseLBS)
 import           System.Environment (lookupEnv)
 import           Web.Scotty (ScottyM, scotty, regex, pathParam)
 import qualified Web.Scotty as Server
@@ -54,7 +62,7 @@ startServer portStr = do
 dashboardRoutes :: Bool -> ScottyM ()
 dashboardRoutes isDev = do
     unless isDev $
-        Server.middleware (staticPolicy (addBase "min"))
+        Server.middleware serveEmbedded
 
     Server.get "/api/runs" $ do
         conn <- liftIO initDb
@@ -147,6 +155,28 @@ dashboardRoutes isDev = do
 
     -- Catch-all GET for SvelteKit pages routes.
     Server.get (regex "(.*)") $
-        unless isDev (Server.file "min/200.html")
+        unless isDev $ do
+            Server.setHeader "Content-Type" "text/html; charset=utf-8"
+            Server.raw (BL.fromStrict spaIndex)
+
+-- | The SvelteKit build in @min/@, embedded at compile time so the dashboard
+-- works from any working directory. Keys are paths relative to @min/@.
+spaFiles :: Map.HashMap FilePath BS.ByteString
+spaFiles = Map.fromList $(makeRelativeToProject "min" >>= embedDir)
+
+-- | The SPA's fallback page, served for every client-side route.
+spaIndex :: BS.ByteString
+spaIndex = Map.lookupDefault (error "min/200.html was not embedded") "200.html" spaFiles
+
+-- | Serve a GET or HEAD for a file in the embedded build; pass anything else on.
+serveEmbedded :: Middleware
+serveEmbedded app req respond
+    | requestMethod req `elem` [methodGet, methodHead]
+    , not (null segs)
+    , Just body <- Map.lookup (intercalate "/" (map T.unpack segs)) spaFiles
+    = respond $ responseLBS status200 [(hContentType, defaultMimeLookup (last segs))] (BL.fromStrict body)
+    | otherwise = app req respond
+  where
+    segs = pathInfo req
 
 
