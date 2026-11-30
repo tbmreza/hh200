@@ -35,3 +35,4 @@ node_modules/
 
 # pacman repo built by releases/arch/build-repo.sh
 releases/arch/repo/
+releases/arch/nightly/repo/

@@ -18,6 +18,7 @@ import qualified CurlFrontendSpec
 import qualified ExecutionRunSpec
 import qualified CorpusSpec
 import qualified ReleaseScriptSpec
+import qualified VersionSpec
 
 -- Run everything on a single thread: the Dashboard tests mutate process-global
 -- environment variables (HH200_SQLITE, HH200_CONTROL_SOCKET), so they must not
@@ -41,4 +42,5 @@ main = defaultMain $ localOption (NumThreads 1) $ testGroup "Hh200 Tests"
   , ExecutionRunSpec.spec
   , CorpusSpec.spec
   , ReleaseScriptSpec.spec
+  , VersionSpec.spec
   ]

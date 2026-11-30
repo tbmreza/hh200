@@ -53,6 +53,7 @@ library:
   - Hh200.TokenBucketWorkerPool
   - Hh200.Types
   - Hh200.Validate
+  - Hh200.Version
   default-extensions:
   - OverloadedStrings
   dependencies:
@@ -168,3 +169,4 @@ tests:
     - ScannerSpec
     - TokenBucketWorkerPoolSpec
     - ValidateSpec
+    - VersionSpec

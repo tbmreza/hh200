@@ -42,6 +42,7 @@ library
       Hh200.TokenBucketWorkerPool
       Hh200.Types
       Hh200.Validate
+      Hh200.Version
   other-modules:
       L
       P
@@ -137,6 +138,7 @@ test-suite hh200-test
       ScannerSpec
       TokenBucketWorkerPoolSpec
       ValidateSpec
+      VersionSpec
   hs-source-dirs:
       test
   ghc-options: -Wall -Wcompat -Widentities -Wincomplete-record-updates -Wincomplete-uni-patterns -Wmissing-export-lists -Wmissing-home-modules -Wpartial-fields -Wredundant-constraints -threaded -rtsopts -with-rtsopts=-N

@@ -1,0 +1,24 @@
+# Packages a nightly build of main (the tarball .github/workflows/nightly.yml builds with
+# hh200/package-release.sh). build-repo.sh fills in pkgver and the checksum for each build.
+# A separate package from `hh200` so a nightly's version never has to sort against a release's.
+pkgname=hh200-nightly
+pkgver=0.0.0
+pkgrel=1
+pkgdesc="Statically-checked DSL for testing HTTP servers (nightly build of main)"
+arch=('x86_64')
+url="https://github.com/tbmreza/hh200"
+license=('MIT')
+depends=('glibc' 'gcc-libs' 'gmp' 'zlib')
+provides=('hh200')
+conflicts=('hh200' 'hh200-bin')
+# The binary is already stripped by package-release.sh.
+options=('!strip' '!debug')
+source=("hh200-nightly-linux-x86_64.tar.gz")
+sha256sums=('SKIP')
+
+package() {
+  cd "${srcdir}/hh200-nightly-linux-x86_64"
+  install -Dm755 hh200 "${pkgdir}/usr/bin/hh200"
+  install -Dm644 README.md "${pkgdir}/usr/share/doc/${pkgname}/README.md"
+  install -Dm644 LICENSE "${pkgdir}/usr/share/licenses/${pkgname}/LICENSE"
+}
