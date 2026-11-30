@@ -31,11 +31,14 @@ data BuildCommit = BuildCommit
 shortHashLength :: Int
 shortHashLength = 12
 
--- | gitrev yields @"UNKNOWN"@ when there's no git checkout to read.
 buildCommit :: Maybe BuildCommit
-buildCommit = case $(gitHash) of
-    "UNKNOWN" -> Nothing
-    h         -> Just (BuildCommit h $(gitDirty))
+buildCommit = fromGitRev $(gitHash) $(gitDirty)
+
+-- | gitrev yields @"UNKNOWN"@ when there's no git checkout to read. (A function
+-- rather than a @case@ on the splice, whose literal makes one branch dead code.)
+fromGitRev :: String -> Bool -> Maybe BuildCommit
+fromGitRev "UNKNOWN" _ = Nothing
+fromGitRev h dirty     = Just (BuildCommit h dirty)
 
 -- | @0.0.1 (caf194b18f3a)@, @0.0.1 (caf194b18f3a, dirty)@, or @0.0.1@ without a commit.
 renderVersion :: Version -> Maybe BuildCommit -> String
