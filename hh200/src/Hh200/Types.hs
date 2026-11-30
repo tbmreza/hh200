@@ -5,6 +5,7 @@
 module Hh200.Types
     ( UpperString (..)
     , Snippet (..)
+    , snippet
     , RhsDict (..), mtRhsDict
     , mtHM
     , Duration
@@ -55,6 +56,7 @@ import           Data.List (sortBy)
 import qualified Data.List.NonEmpty as Ls (NonEmpty(..))
 import           Data.Text (Text)
 import qualified Data.Text as Text
+import qualified Data.Text.Encoding as TE
 
 import qualified Network.HTTP.Client as HC
 import           Network.HTTP.Client (Response(..))
@@ -78,7 +80,12 @@ newtype UrlString = UrlString String
 expectUrl :: String -> UrlString
 expectUrl s = UrlString s
 
+-- | Script source as UTF-8 bytes. Build one from text with 'snippet'.
 newtype Snippet = Snippet L8.ByteString
+
+-- | A script given as text, encoded as UTF-8 so non-Latin-1 characters survive.
+snippet :: String -> Snippet
+snippet = Snippet . L8.fromStrict . TE.encodeUtf8 . Text.pack
 
 -- Cookie is a native concept in BEL.
 newtype RhsDict = RhsDict (HM.HashMap Text [BEL.Part])

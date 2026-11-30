@@ -8,7 +8,7 @@ module Hh200.LanguageServer (runTcp, runStdio) where
 
 import qualified Hh200.Scanner
 
-import           Hh200.Types (Snippet(..), SrcSpan(..))
+import           Hh200.Types (SrcSpan(..), snippet)
 import qualified Hh200.Types as Hh
 
 import           Language.LSP.Server
@@ -48,7 +48,6 @@ import           Language.LSP.Protocol.Types
 import           Control.Monad.IO.Class
 import qualified Data.Text as Text
 import           Data.Aeson hiding (defaultOptions, Null)
-import qualified Data.ByteString.Lazy.Char8 as L8
 import           Development.GitRev (gitHash)
 
 -- TCP
@@ -135,7 +134,7 @@ handlers = mconcat
         case mdoc of
             Nothing -> responder (Right (InR (InR Null)))
             Just vf -> do
-                res <- liftIO (Hh200.Scanner.analyze (Snippet (L8.pack (Text.unpack (virtualFileText vf)))))
+                res <- liftIO (Hh200.Scanner.analyze (snippet (Text.unpack (virtualFileText vf))))
                 case res of
                     Left _ -> responder (Right (InR (InR Null)))
                     Right script ->
@@ -150,7 +149,7 @@ handlers = mconcat
         case mdoc of
             Nothing -> responder (Right (InL []))
             Just vf -> do
-                res <- liftIO (Hh200.Scanner.analyze (Snippet (L8.pack (Text.unpack (virtualFileText vf)))))
+                res <- liftIO (Hh200.Scanner.analyze (snippet (Text.unpack (virtualFileText vf))))
                 case res of
                     Left _ -> responder (Right (InL []))
                     Right script ->

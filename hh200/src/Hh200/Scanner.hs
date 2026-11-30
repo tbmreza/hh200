@@ -23,6 +23,8 @@ import           Data.Char (toLower)
 import           Data.List (isInfixOf, isPrefixOf)
 import           Data.Text (Text)
 import qualified Data.Text as Text
+import qualified Data.Text.Encoding as TE
+import           Data.Text.Encoding.Error (lenientDecode)
 
 -- import Hh200.Types (Script(..), HostInfo(..), Snippet(..), hiHh200Conf, defaultHostInfo)
 import Hh200.Types (Script(..), HostInfo(..), Snippet(..), defaultHostInfo, SrcPos, SrcSpan(..), DocIndex(..), DiagCode(..), Diagnostic(..))
@@ -60,7 +62,7 @@ class Analyze a where
 instance Analyze Snippet where
     analyze :: Snippet -> IO (Either String Script)
     analyze (Snippet s) =
-        case scanSafe (L8.unpack s) of
+        case scanSafe (Text.unpack (TE.decodeUtf8With lenientDecode (L8.toStrict s))) of
             Left e -> pure (Left (lexErrorMsg e))
             Right tokens -> fmap (either (Left . fst) Right) (parseTokens tokens)
 

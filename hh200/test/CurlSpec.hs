@@ -195,7 +195,7 @@ loadExample port examplesDir n = do
             let rewritten = replaceAll "127.0.0.1:18081"
                                        ("127.0.0.1:" ++ show port)
                                        source
-            analyzed <- analyze (Snippet (L8.pack rewritten))
+            analyzed <- analyze (snippet rewritten)
             case analyzed of
                 Left err -> assertFailure ("invalid generated example " ++ path ++ ": " ++ err)
                 Right script -> pure script

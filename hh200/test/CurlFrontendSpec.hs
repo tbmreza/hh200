@@ -262,7 +262,7 @@ emitTests = testGroup "--emit-hhs"
     [ testCase "the Resend snippet emits .hhs that parses back to the same request" $ do
         (ci, _) <- lowered (resendSnippet "https://api.resend.com/emails")
         text <- either (\e -> assertFailure e >> fail "unreachable") pure (emitHhs ci)
-        r <- analyze (Snippet (L8.pack text))
+        r <- analyze (snippet text)
         case r of
             Left err -> assertFailure ("emitted .hhs doesn't parse: " ++ err ++ "\n" ++ text)
             Right script -> case callItems script of

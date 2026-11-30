@@ -26,7 +26,7 @@ import           Hh200.Database
 import           Hh200.Inputs (FilePolicy (..), RunInputs (..))
 import           Hh200.Runner (ForegroundRun (..), runForeground)
 import           Hh200.Scanner (analyze)
-import           Hh200.Types (Snippet (..))
+import           Hh200.Types (Snippet (..), snippet)
 
 spec :: TestTree
 spec = testGroup "CLI runs are recorded"
@@ -80,7 +80,7 @@ spec = testGroup "CLI runs are recorded"
 -- run that many microseconds after it starts; 'Nothing' lets it end on its own.
 foreground :: Int -> Maybe Int -> Int -> String -> IO (Bool, RunRow, [RequestDetail])
 foreground port stopAfter nvu src = do
-    parsed <- analyze (Snippet (L8.pack (replacePort src)))
+    parsed <- analyze (snippet (replacePort src))
     script <- either (\e -> assertFailure ("fixture does not parse: " ++ e) >> fail "unparsed") pure parsed
     let onStart stop = forM_ stopAfter $ \micros ->
             void $ forkIO (threadDelay micros >> stop)
