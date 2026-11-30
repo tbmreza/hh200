@@ -15,10 +15,8 @@ module Hh200.Cli
 
 
 import           Options.Applicative
-import           Control.Exception (finally)
-import           Control.Monad (unless)
 import           Control.Monad.IO.Class (liftIO)
-import           Control.Monad (forM_, replicateM, when, forever)
+import           Control.Monad (forM_, replicateM, void, when)
 import           Control.Concurrent
 import           Control.Concurrent.STM
 import           System.Posix.Signals (installHandler, sigINT, Handler(CatchOnce))
@@ -27,7 +25,7 @@ import           System.IO (hPutStrLn, stderr, stdout)
 import qualified System.IO (hFlush)
 import           System.Directory (getCurrentDirectory, doesFileExist)
 import           System.Environment (getEnvironment)
-import           System.FilePath (takeDirectory)
+import           System.FilePath (takeDirectory, takeFileName)
 import           Hh200.Inputs (RunInputs (..), FilePolicy (..), externalVars, parseVarArg)
 import           Data.Aeson (ToJSON (..))
 import qualified Data.Aeson as Json (encode)
@@ -38,8 +36,6 @@ import           Database.SQLite.Simple (Connection)
 import qualified Data.ByteString.Char8 as C8
 import qualified Data.ByteString.Lazy as BL
 
-import           Network.Socket
-import qualified Network.Socket.ByteString as NBS
 
 import qualified Paths_hh200 (version)
 import           Hh200.TokenBucketWorkerPool (RunState(..), courier)
@@ -50,7 +46,9 @@ import           Hh200.Database (HtmlReportData, initDb, insertRun, RunRow(..), 
 import qualified Hh200.Database as AppDb
 import           Hh200.LanguageServer (runTcp, runStdio)
 import           Hh200.McpServer (runMcpStdio)
-import           Hh200.Dashboard (startServer, controlSocketPath)
+import           Hh200.Control (ControlSignal (..), controlSocketPath, parseControlSignal, startControlListener)
+import           Hh200.Dashboard (startServer)
+import           Hh200.Runner (ForegroundRun (..), defaultRunName, runForeground)
 
 
 data Args = Args
@@ -417,9 +415,6 @@ runAnalyze (AnalyzeOptions mSrc _fmt _out) =
             exitWith (ExitFailure 1)
         Just path -> undefined path
 
-genName :: Text
-genName = "default run name"
-
 goMode :: Script -> Args -> IO ()
 
 goMode script args = do
@@ -427,25 +422,6 @@ goMode script args = do
     testSimple inputs
 
     where
-    -- terminate :: Flag -> IO ()
-    terminate v = atomically $ writeTVar v Stopped
-
-    mkRunRow :: IO RunRow
-    mkRunRow = do
-        pure $ RunRow
-          { runId = 0
-          , runControlSocket = "/tmp/uds_socket"
-          , runStatus = "running"
-          , runEndedAt = ETStillRunning
-          -- args fields --
-          , runRateLimit = 0.0
-          , runScriptPath = pack $ fromMaybe "" (source args)
-          -- system io --
-          , runName = genName
-          , runStartedAt = 0
-          , runConcurrency = nvu args
-          }
-
     -- Script of single call item, repeatedly fired for duration unless
     -- interrupted.
     -- External variables and the file policy. Files named by a script file
@@ -467,86 +443,26 @@ goMode script args = do
 
     testSimple :: RunInputs -> IO ()
     testSimple inputs = do
-        conn <- initDb
-
-        rr <- mkRunRow
-
-        _mRunId <- insertRun conn rr
-
-        -- Control flag.
-        s <- newTVarIO Running
-
-        -- The loop that fires HTTP requests.
-        -- ??: Automatic 1-second stagger for nvu >= 4. Starting point could be
-        -- to assume sequencing N imperative forkIO $ courier ... statements
-        -- starts N couriers at the same instant.
-        let argsNvu = nvu args
-        drawer <- replicateM argsNvu newEmptyMVar
-        -- forM_ (zip [] drawer) $ \(_, hole) -> do
-        forM_ (drawer) $ \(hole) -> do
-            forkIO $ courier Nothing inputs script (s, duration args) hole
-
-        -- Termination with ctrl+c, which is handled foremostly by worker.
-        _ <- installHandler sigINT
-                            (CatchOnce $ terminate s)
-                            Nothing
-
-        -- Unix Domain Socket listener
-        _ <- forkIO $ do
-            sockPath <- controlSocketPath
-            -- controlSocketListener (runControlSocket rr) $ \msg ->  -- ??: xdg comply
-            controlSocketListener sockPath $ \msg ->
-                case msg of
-                    "pause" ->  atomically $ writeTVar s Paused
-                    "resume" -> atomically $ writeTVar s Running
-                    "stop" ->   terminate s
-                    _        -> putStrLn $ "received: " ++ msg
-
-        -- Termination when all workers are done.
-        _ <- forkIO $ do
-            forM_ drawer readMVar
-            terminate s
-
-        -- Termination based on timer only when duration > 0.
-        when (duration args > 0) $ do
-            _ <- forkIO $ do
-                threadDelay ((duration args) * 1000000)
-                terminate s
-            pure ()
-
-        atomically $
-            check . (== Stopped) =<< readTVar s
-
-        -- (auto)
-        results <- mapM tryReadMVar drawer
-        when (or [ b | Just b <- results ]) $
+        failed <- runForeground
+            -- Ctrl+C stops the run; a second Ctrl+C kills the process.
+            (\stop -> void $ installHandler sigINT (CatchOnce stop) Nothing)
+            ForegroundRun
+                { frName = cliRunName args
+                , frScriptPath = if call args then "" else pack (fromMaybe "" (source args))
+                , frInputs = inputs
+                , frScript = script
+                , frNvu = nvu args
+                , frDuration = duration args
+                }
+        when failed $
             exitWith (ExitFailure 1)
 
-
-controlSocketListener
-    :: FilePath
-    -> (String -> IO ())
-    -> IO ()
-controlSocketListener path handler = do
-    sock <- socket AF_UNIX Stream defaultProtocol
-
-    bind sock (SockAddrUnix path)
-    listen sock 1
-
-    forever $ do
-        (client, _) <- accept sock
-
-        _ <- forkIO $
-            finally
-                (let loop = do
-                        bs <- NBS.recv client 4096
-                        unless (bs == mempty) $ do
-                            handler (C8.unpack bs)
-                            loop
-                 in loop)
-                (close client)
-
-        pure ()
+-- | A CLI run is named after its script file; a @--call@ snippet or stdin
+-- gets the default name.
+cliRunName :: Args -> Text
+cliRunName args = case source args of
+    Just path | not (call args), path /= "-", not (null path) -> pack (takeFileName path)
+    _ -> defaultRunName
 
 
 -- -- persistMetrics :: Db.Connection -> TQueue LiveEvent -> Flag -> IO ()

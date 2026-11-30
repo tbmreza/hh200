@@ -133,7 +133,7 @@ auto-skipped by the parser (unsupported `<server>`/`<features>`/`<command>`).
 stack test --test-arguments "--pattern Script"
 make curl-tests          # build hh200+ocapi, start the replay server, run the curl suite
 make sync-curl-tests     # refresh vendored data from the pinned upstream tag
-npx @modelcontextprotocol/inspector /home/tbmreza/gh/hh200/hh200/.stack-work/install/x86_64-linux/fec37efdeab1d21ab9f47f0ea78c1dd062848e3bc32ad42bcd33e4b02a90d6d2/9.10.3/bin/hh200 --mcp-stdio
+npx @modelcontextprotocol/inspector "$(stack exec -- which hh200)" --mcp-stdio
 ```
 
 ## Features
@@ -203,9 +203,7 @@ URL fragments agree with https://hurl.dev/docs/hurl-file.html#special-characters
 
 #### Database seeding
 
-Location of `package.json` manifest isn't set in stone yet, but `releases/README.md` npm packaging was tested on the file being in root.
-
-Whether there's value in using the same manifest for both npm packaging and db development setup is also to be seen.
+The root `package.json` is both the npm package manifest (see `releases/README.md`) and the db development setup: `npm install` in the repository installs the seeding tools, which are `devDependencies` and so never reach users of the published package.
 
 ### Package Build
 Notable aspects:
