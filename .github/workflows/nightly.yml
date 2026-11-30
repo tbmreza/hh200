@@ -1,0 +1,166 @@
+name: nightly
+
+# Builds every push to main, runs the test suite, and publishes the build to the `nightly`
+# release (a prerelease that is never "latest"):
+#   hh200-nightly-linux-x86_64.tar.gz (+ .sha256)  the same layout as a release tarball
+#   nightly.txt                                    commit, pkgver and run URL of this build
+#   hh200-nightly-*.pkg.tar.zst + hh200-nightly.db  a pacman repository, read as:
+#     [hh200-nightly]
+#     SigLevel = Optional TrustAll
+#     Server = https://github.com/tbmreza/hh200/releases/download/nightly
+#
+# `hh200 --version` prints the commit (`0.0.1 (caf194b18f3a)`), and the package version ends in
+# the same 12-character hash (`0.0.1.r142.gcaf194b18f3a`), so an installed build can be matched
+# to main. A push that fails the tests publishes nothing; the previous nightly stays up.
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+# Only the newest commit matters. Publishing is idempotent, so a cancelled run is repaired by the
+# next one.
+concurrency:
+  group: nightly
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    outputs:
+      pkgver: ${{ steps.ver.outputs.pkgver }}
+      short: ${{ steps.ver.outputs.short }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          # The commit count in pkgver needs the full history.
+          fetch-depth: 0
+
+      - name: Set up Stack
+        uses: haskell-actions/setup@v2
+        with:
+          enable-stack: true
+          stack-version: '3'
+
+      - name: Cache Stack
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.stack
+            hh200/.stack-work
+          key: ${{ runner.os }}-stack-O2-${{ hashFiles('hh200/stack.yaml', 'hh200/stack.yaml.lock', 'hh200/package.yaml', 'hh200/hh200.cabal') }}
+          restore-keys: |
+            ${{ runner.os }}-stack-O2-
+            ${{ runner.os }}-stack-
+
+      - name: Version
+        id: ver
+        run: |
+          base="$(sed -n 's/^version:[[:space:]]*//p' hh200/package.yaml)"
+          short="$(git rev-parse --short=12 HEAD)"
+          echo "short=${short}" >> "$GITHUB_OUTPUT"
+          echo "pkgver=${base}.r$(git rev-list --count HEAD).g${short}" >> "$GITHUB_OUTPUT"
+
+      - name: Test and build (-O2, as releases are)
+        working-directory: hh200
+        run: stack test --ghc-options=-O2
+
+      - name: Package
+        working-directory: hh200
+        run: ./package-release.sh nightly
+
+      - name: Check the binary names its commit
+        working-directory: hh200
+        run: |
+          out="$(dist/hh200-nightly-linux-x86_64/hh200 --version)"
+          echo "${out}"
+          case "${out}" in
+            *"(${{ steps.ver.outputs.short }})"*) ;;
+            *) echo "expected --version to name ${{ steps.ver.outputs.short }} (and not be dirty)" >&2; exit 1 ;;
+          esac
+
+      - name: Write nightly.txt
+        run: |
+          {
+            echo "commit=${GITHUB_SHA}"
+            echo "pkgver=${{ steps.ver.outputs.pkgver }}"
+            echo "run=${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}"
+          } > hh200/dist/nightly.txt
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: tarball
+          path: |
+            hh200/dist/hh200-nightly-linux-x86_64.tar.gz
+            hh200/dist/hh200-nightly-linux-x86_64.tar.gz.sha256
+            hh200/dist/nightly.txt
+          retention-days: 7
+
+  publish:
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    container: archlinux:base-devel
+    env:
+      PKGVER: ${{ needs.build.outputs.pkgver }}
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - name: Install tools
+        run: pacman -Syu --noconfirm --needed github-cli
+
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: tarball
+          path: ${{ runner.temp }}/dist
+
+      - name: Build package and repo database
+        # makepkg refuses to run as root.
+        run: |
+          useradd -m builder
+          mkdir -p "$RUNNER_TEMP/repo"
+          chown -R builder "$GITHUB_WORKSPACE" "$RUNNER_TEMP/repo" "$RUNNER_TEMP/dist"
+          su builder -c "releases/arch/nightly/build-repo.sh '$RUNNER_TEMP/dist/hh200-nightly-linux-x86_64.tar.gz' '$PKGVER' '$RUNNER_TEMP/repo'"
+
+      - name: Install the package and run it on Arch
+        run: |
+          pacman -U --noconfirm "$RUNNER_TEMP"/repo/hh200-nightly-*.pkg.tar.zst
+          hh200 --version
+          hh200 --version | grep -F "(${{ needs.build.outputs.short }})"
+
+      - name: Publish to the nightly release
+        run: |
+          notes="Build of ${GITHUB_SHA} (pkgver ${PKGVER}), replaced on every push to main.
+          See the README for the pacman setup. Updated by .github/workflows/nightly.yml."
+          if gh release view nightly >/dev/null 2>&1; then
+            # Move the tag to this commit so the release's source links match the binary.
+            gh api -X PATCH "repos/${GH_REPO}/git/refs/tags/nightly" -f sha="${GITHUB_SHA}" -F force=true >/dev/null
+            gh release edit nightly --prerelease --latest=false --title "nightly (${{ needs.build.outputs.short }})" --notes "${notes}"
+          else
+            gh release create nightly --target "${GITHUB_SHA}" --prerelease --latest=false \
+              --title "nightly (${{ needs.build.outputs.short }})" --notes "${notes}"
+          fi
+
+          cd "$RUNNER_TEMP"
+          pkg="$(basename repo/hh200-nightly-*.pkg.tar.zst)"
+          # The database first names the new package, so upload the package before it.
+          gh release upload nightly --clobber "repo/${pkg}"
+          gh release upload nightly --clobber \
+            dist/hh200-nightly-linux-x86_64.tar.gz dist/hh200-nightly-linux-x86_64.tar.gz.sha256 \
+            repo/hh200-nightly.db repo/hh200-nightly.db.tar.gz \
+            repo/hh200-nightly.files repo/hh200-nightly.files.tar.gz
+          # nightly.txt last: when it names a commit, everything for that commit is up.
+          gh release upload nightly --clobber dist/nightly.txt
+
+          # Drop packages of earlier builds; the database no longer lists them.
+          gh release view nightly --json assets --jq '.assets[].name' \
+            | grep '^hh200-nightly-.*\.pkg\.tar\.zst$' | grep -vxF "${pkg}" \
+            | while read -r old; do gh release delete-asset nightly "${old}" --yes; done

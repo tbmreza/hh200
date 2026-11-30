@@ -32,6 +32,28 @@ alone.
 Without pacman, `curl -fsSL https://raw.githubusercontent.com/tbmreza/hh200/main/install.sh | sh`
 installs the latest release tarball into `~/.local/bin`.
 
+#### Nightly builds
+
+Every push to `main` that passes the tests is published to the `nightly` release, with its own
+pacman repository and package, `hh200-nightly` (it replaces `hh200`):
+
+```ini
+[hh200-nightly]
+SigLevel = Optional TrustAll
+Server = https://github.com/tbmreza/hh200/releases/download/nightly
+```
+
+```sh
+sudo pacman -Sy hh200-nightly
+hh200 --version   # 0.0.1 (caf194b18f3a): the commit it was built from
+```
+
+The package version ends in the same hash (`0.0.1.r142.gcaf194b18f3a`), and
+`https://github.com/tbmreza/hh200/releases/download/nightly/nightly.txt` names the commit of the
+current nightly, so a script can tell whether the installed build is behind. `sudo pacman -Sy
+hh200-nightly` installs whatever the repository holds, even after a force-push lowers the version.
+Without pacman, `HH200_VERSION=nightly` makes `install.sh` fetch the nightly tarball.
+
 ```
 +--------------------------------------------------+
 | haskell-stack managed binary                     |
