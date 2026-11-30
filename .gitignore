@@ -32,3 +32,6 @@ build/
 *.info
 node_modules/
 *.log
+
+# pacman repo built by releases/arch/build-repo.sh
+releases/arch/repo/

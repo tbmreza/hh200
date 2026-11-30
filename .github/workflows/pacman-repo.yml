@@ -1,0 +1,62 @@
+name: pacman repo
+
+# Rebuilds the Arch Linux package repository whenever a release is published, and uploads it
+# to the `pacman` release, which pacman reads as:
+#   Server = https://github.com/tbmreza/hh200/releases/download/pacman
+# The `pacman` release is a prerelease so it never becomes "latest" (install.sh reads latest).
+
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Release tag to package (e.g. v0.1.0)
+        required: true
+      pkgrel:
+        description: Package release number (bump to repackage the same version)
+        required: false
+        default: '1'
+
+permissions:
+  contents: write
+
+concurrency:
+  group: pacman-repo
+  cancel-in-progress: false
+
+jobs:
+  build:
+    if: github.event_name == 'workflow_dispatch' || github.event.release.tag_name != 'pacman'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    container: archlinux:base-devel
+    env:
+      VERSION: ${{ inputs.version || github.event.release.tag_name }}
+      PKGREL: ${{ inputs.pkgrel || '1' }}
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - name: Install tools
+        run: pacman -Syu --noconfirm --needed github-cli
+
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Build package and repo database
+        # makepkg refuses to run as root.
+        run: |
+          useradd -m builder
+          mkdir -p "$RUNNER_TEMP/repo"
+          chown -R builder "$GITHUB_WORKSPACE" "$RUNNER_TEMP/repo"
+          su builder -c "releases/arch/build-repo.sh '$VERSION' '$RUNNER_TEMP/repo' '$PKGREL'"
+
+      - name: Upload to the pacman release
+        run: |
+          cd "$RUNNER_TEMP/repo"
+          if ! gh release view pacman >/dev/null 2>&1; then
+            gh release create pacman --prerelease --latest=false --title "pacman repository" \
+              --notes "Arch Linux package repository for hh200. See the README for setup. Updated by .github/workflows/pacman-repo.yml."
+          fi
+          gh release upload pacman --clobber \
+            hh200-*.pkg.tar.zst hh200.db hh200.db.tar.gz hh200.files hh200.files.tar.gz

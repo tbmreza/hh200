@@ -1,0 +1,24 @@
+# Repackages a GitHub release tarball (built by hh200/package-release.sh) for pacman.
+# build-repo.sh rewrites pkgver and sha256sums for each release; see releases/arch/README.md.
+pkgname=hh200
+pkgver=0.1.0
+pkgrel=1
+pkgdesc="Statically-checked DSL for testing HTTP servers"
+arch=('x86_64')
+url="https://github.com/tbmreza/hh200"
+license=('MIT')
+depends=('glibc' 'gcc-libs' 'gmp' 'zlib')
+# The release binary is already stripped by package-release.sh.
+options=('!strip' '!debug')
+# LICENSE comes from the tag because older tarballs (v0.1.0) don't include it.
+source=("${url}/releases/download/v${pkgver}/${pkgname}-v${pkgver}-linux-x86_64.tar.gz"
+        "LICENSE-v${pkgver}::https://raw.githubusercontent.com/tbmreza/hh200/v${pkgver}/LICENSE")
+sha256sums=('e5b622c9d72fd37be601cb41b21a9526cf3e22e34dee4ecb3940ee4510288e93'
+            'b4f5d0f7985abed43c3849b9735b6f7ab8f6d4f456f54666bd8ee86160c7c10e')
+
+package() {
+  cd "${srcdir}/${pkgname}-v${pkgver}-linux-x86_64"
+  install -Dm755 hh200 "${pkgdir}/usr/bin/hh200"
+  install -Dm644 README.md "${pkgdir}/usr/share/doc/${pkgname}/README.md"
+  install -Dm644 "${srcdir}/LICENSE-v${pkgver}" "${pkgdir}/usr/share/licenses/${pkgname}/LICENSE"
+}

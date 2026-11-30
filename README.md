@@ -4,6 +4,34 @@
 
 hh200 is distributed as single binary, e.g. `npm install -g @mauikut/hh200`.
 
+### Installing on Arch Linux
+
+hh200 has a pacman repository on GitHub Releases (x86_64). Add it to `/etc/pacman.conf`:
+
+```ini
+[hh200]
+SigLevel = Optional TrustAll
+Server = https://github.com/tbmreza/hh200/releases/download/pacman
+```
+
+Then install it and check that it runs:
+
+```sh
+sudo pacman -Sy hh200
+hh200 --version
+```
+
+`sudo pacman -Syu` picks up new releases. `sudo pacman -R hh200` uninstalls it.
+
+The packages aren't signed yet, so `SigLevel = Optional TrustAll` tells pacman not to check signatures
+for this repository. The package holds the same binary as the npm package and the release tarball.
+Like the npm install, hh200 keeps its SQLite database in `~/.local/share/hh200/` (`$XDG_DATA_HOME/hh200`),
+created on first run; set `HH200_SQLITE` to put it somewhere else. `pacman -R` leaves that directory
+alone.
+
+Without pacman, `curl -fsSL https://raw.githubusercontent.com/tbmreza/hh200/main/install.sh | sh`
+installs the latest release tarball into `~/.local/bin`.
+
 ```
 +--------------------------------------------------+
 | haskell-stack managed binary                     |

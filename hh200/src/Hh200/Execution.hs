@@ -34,6 +34,8 @@ module Hh200.Execution
 
 -- import           System.IO (hPutStrLn, stderr, stdout, hClose, openFile, IOMode(..))
 import           System.IO (hPutStrLn, stderr, hClose, openFile, IOMode(..))
+import           System.Environment (lookupEnv)
+import           Debug.Trace (traceM)
 
 -- import           Control.Concurrent
 -- import           Control.Concurrent.STM
@@ -489,6 +491,9 @@ courseFrom mcc x = do
                 throwIO (ScriptInputError msg)
             Right e -> put e >> pure e
         reqOrThrow <- liftIO $ buildRequest mcc env ci
+        liftIO $ whenDebug ("request: " ++ BS.unpack (HC.method reqOrThrow)
+            ++ " " ++ Text.unpack (renderReqUrl reqOrThrow)
+            ++ "\n" ++ traceHeaders (HC.requestHeaders reqOrThrow))
 
         eitherResp <- liftIO $ do
             t0 <- getPOSIXTime
@@ -504,6 +509,8 @@ courseFrom mcc x = do
                 liftIO $ hPutStrLn stderr (present ci)
                 liftIO $ throwIO e
             Right gotResp -> do
+                liftIO $ whenDebug ("response: status=" ++ show (statusCode (Http.getStatus gotResp))
+                    ++ " body=" ++ take 1000 (L8.unpack (HC.responseBody gotResp)))
                 let envWithResp = env { BEL.storedResponse = gotResp
                                       , BEL.storedRequest = reqOrThrow
                                       }
@@ -606,6 +613,7 @@ courseFrom mcc x = do
 -- @base64-file,PATH@ reads that file under the 'FilePolicy'.
 prepareCallItem :: FilePolicy -> BEL.Env -> CallItem -> IO (Either String BEL.Env)
 prepareCallItem policy env ci = do
+    whenDebug ("external vars: " ++ summarizeBindings (BEL.bindings env))
     let varsDict = case sqVars (rqSquares (ciRequestSpec ci)) of
             Just (RequestSquareVars (RhsDict d)) -> d
             _ -> HM.empty
@@ -619,6 +627,7 @@ prepareCallItem policy env ci = do
     let (errs, bound) = partitionEithers results
         env' = env { BEL.bindings = HM.union (HM.fromList bound) (BEL.bindings env) }
         unbound = unboundInVars ++ unboundNames env' ci
+    whenDebug ("after [Vars]: " ++ summarizeBindings (BEL.bindings env'))
     pure $ case (errs, unbound) of
         (e : _, _) -> Left e
         ([], []) -> Right env'
@@ -689,6 +698,35 @@ callItemLabel ci
 
 failWith :: String -> IO Bool
 failWith msg = hPutStrLn stderr msg >> pure False
+
+-- | Print a debug line to stderr, but only when @HH200_DEBUG@ is set. Purely a
+-- diagnostic aid (e.g. verifying a Resend email run); normal runs stay quiet.
+whenDebug :: String -> IO ()
+whenDebug msg = do
+    mDbg <- lookupEnv "HH200_DEBUG"
+    case mDbg of
+        Just _  -> traceM ("[hh200] " ++ msg)
+        Nothing -> pure ()
+
+-- | Render an env's bindings as @NAME=value@ lines. Short values (secrets,
+-- tokens, capture ids) print in full; anything longer than 80 chars — a base64
+-- attachment, say — is summarized with a length so we don't dump megabytes.
+summarizeBindings :: HM.HashMap Text Aeson.Value -> String
+summarizeBindings = unlines . map fmt . HM.toList
+  where
+    fmt (k, v) = Text.unpack k ++ "=" ++ summarizeValue v
+
+summarizeValue :: Aeson.Value -> String
+summarizeValue (Aeson.String s)
+    | Text.length s > 80 = Text.unpack (Text.take 40 s) ++ "…<len " ++ show (Text.length s) ++ ">"
+    | otherwise          = Text.unpack s
+summarizeValue v = BS.unpack (BL.toStrict (Aeson.encode v))
+
+-- | Render request headers as @Name: value@ lines, values in full.
+traceHeaders :: [(HeaderName, BS.ByteString)] -> String
+traceHeaders = unlines . map fmt
+  where
+    fmt (k, v) = BS.unpack (CaseInsensitive.original k) ++ ": " ++ BS.unpack v
 
 
 -- triggerEmergencyShutdown :: TVar Bool -> IO ()
