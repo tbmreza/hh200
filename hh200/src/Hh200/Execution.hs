@@ -562,7 +562,7 @@ courseFrom mcc x = do
             -- Default: assert subset of actual response body if it's json.
             -------------------------------------------------------------------
 
-            let expectRespBody :: L8.ByteString = L8.pack $ specResponseBody ci
+            let expectRespBody :: L8.ByteString = BL.fromStrict (TE.encodeUtf8 (Text.pack (specResponseBody ci)))
             let gotRespBody :: L8.ByteString = HC.responseBody gotResp
             let completeCheckedJsonBody =
                     let expectedBs = BL.toStrict expectRespBody

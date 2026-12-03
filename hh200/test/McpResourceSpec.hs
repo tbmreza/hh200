@@ -24,7 +24,7 @@ import Data.Text (Text)
 import qualified Data.Text as T
 
 import Hh200.McpServer (grammarResourceContents, grammarResourceText, grammarResourceUri, readResource)
-import Hh200.Types (Snippet (..))
+import Hh200.Types (Snippet (..), snippet)
 import qualified Hh200.Scanner as Scanner
 
 spec :: TestTree
@@ -52,7 +52,7 @@ driftTest = do
     assertBool "resource must contain at least 3 hhs examples" (length blocks >= 3)
 
     forM_ blocks $ \block -> do
-        res <- Scanner.analyze (Snippet (L8.pack (T.unpack block)))
+        res <- Scanner.analyze (snippet (T.unpack block))
         case res of
             Right _ -> pure ()
             Left err -> assertFailure $

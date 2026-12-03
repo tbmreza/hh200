@@ -96,7 +96,8 @@ library:
   - bel-expr
   - optparse-applicative
   - scotty
-  - wai-middleware-static
+  - wai
+  - mime-types
   - lsp
   - co-log-core
   - gitrev

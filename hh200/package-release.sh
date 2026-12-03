@@ -3,8 +3,21 @@ set -euo pipefail
 
 # ---- config -----------------------------------------------------------
 BIN_NAME="hh200"
-TARGET_ARCH="linux-x86_64"
 # -------------------------------------------------------------------------
+
+# Label the tarball with the platform it's built on, e.g. linux-x86_64 (the
+# name install.sh, the npm package and the AUR package download).
+case "$(uname -s)" in
+  Linux)  TARGET_OS="linux" ;;
+  Darwin) TARGET_OS="macos" ;;
+  *) echo "unsupported OS: $(uname -s)" >&2; exit 1 ;;
+esac
+case "$(uname -m)" in
+  x86_64|amd64)  TARGET_CPU="x86_64" ;;
+  aarch64|arm64) TARGET_CPU="aarch64" ;;
+  *) echo "unsupported architecture: $(uname -m)" >&2; exit 1 ;;
+esac
+TARGET_ARCH="${TARGET_OS}-${TARGET_CPU}"
 
 VERSION="${1:-${HH200_VERSION:-}}"
 if [ -z "${VERSION}" ]; then

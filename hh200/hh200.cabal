@@ -96,7 +96,8 @@ library
     , unordered-containers
     , uuid
     , vector
-    , wai-middleware-static
+    , wai
+    , mime-types
     , yaml
   default-language: Haskell2010
 
