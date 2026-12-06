@@ -136,7 +136,7 @@ planOk nvu duration nCallItems = object
     wallClock = if duration <= 0 then "single-shot" else show duration ++ " seconds"
 
     rateReason :: String
-    rateReason = "resolved from the script header/environment (--debug-config), not yet available in the UI"
+    rateReason = "resolved from the script header/environment (hh200 analyze), not yet available in the UI"
 
     totalRequests :: Value
     totalRequests

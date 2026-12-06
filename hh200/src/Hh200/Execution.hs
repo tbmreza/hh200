@@ -30,6 +30,7 @@ module Hh200.Execution
   , redactHeader
   , prepareCallItem
   , unboundNames
+  , describeHttpException
   ) where
 
 -- import           System.IO (hPutStrLn, stderr, stdout, hClose, openFile, IOMode(..))
@@ -106,6 +107,8 @@ import qualified Network.HTTP.Client.Internal as HI
 
 import qualified BEL
 import qualified Hh200.Http as Http
+import qualified Network.HTTP.Client as HCE (HttpException (..), HttpExceptionContent (..))
+import           Control.Exception        (displayException)
 import           Hh200.Inputs (FilePolicy, defaultFilePolicy, ScriptInputError (..), readVarValue)
 import           Hh200.Database (CapturedRequest (..), RequestRow (..), RequestHeaderRow (..), RequestBodyRow (..))
 import           Hh200.Types
@@ -506,6 +509,7 @@ courseFrom mcc x = do
                 -- https://hackage-content.haskell.org/package/http-client-0.7.19/docs/src/Network.HTTP.Client.Types.html#HttpException
 
                 lift $ Tf.tell [HttpError (show e)]
+                liftIO $ hPutStrLn stderr ("error: " ++ callItemLabel ci ++ ": " ++ describeHttpException e)
                 liftIO $ hPutStrLn stderr (present ci)
                 liftIO $ throwIO e
             Right gotResp -> do
@@ -698,6 +702,17 @@ callItemLabel ci
 
 failWith :: String -> IO Bool
 failWith msg = hPutStrLn stderr msg >> pure False
+
+-- | One line saying why a request got no response (connection refused,
+-- timeout, bad URL, ...), for the user rather than for a debugger.
+describeHttpException :: Http.HttpException -> String
+describeHttpException (HCE.InvalidUrlException url reason) =
+    "invalid URL " ++ show url ++ ": " ++ reason
+describeHttpException (HCE.HttpExceptionRequest _ content) = case content of
+    HCE.ConnectionFailure e -> "connection failed: " ++ displayException e
+    HCE.ConnectionTimeout   -> "connection timed out"
+    HCE.ResponseTimeout     -> "no response before the timeout"
+    other                   -> show other
 
 -- | Print a debug line to stderr, but only when @HH200_DEBUG@ is set. Purely a
 -- diagnostic aid (e.g. verifying a Resend email run); normal runs stay quiet.

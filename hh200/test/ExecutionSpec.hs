@@ -13,6 +13,7 @@ import qualified Data.Text as Text
 import qualified Data.CaseInsensitive as CI
 import qualified Data.HashMap.Strict as HM
 import           Data.List (isInfixOf)
+import           Control.Exception (toException)
 
 import qualified Data.ByteString.Lazy.Char8 as L8
 import qualified Data.Aeson as Aeson
@@ -141,6 +142,13 @@ phase0Tests = testGroup "phase 0"
               assertEqual "body" (Just (Aeson.object ["s" Aeson..= tricky]))
                   (Aeson.decode lbs :: Maybe Aeson.Value)
           _ -> assertFailure "expected a lazy ByteString body"
+  , testCase "describeHttpException: a refused connection says so" $ do
+      req <- HC.parseRequest "http://127.0.0.1:1/"
+      let e = HC.HttpExceptionRequest req (HC.ConnectionFailure (toException (userError "Connection refused")))
+      assertBool "mentions the connection" ("connection failed" `isInfixOf` describeHttpException e)
+      assertBool "keeps the cause" ("Connection refused" `isInfixOf` describeHttpException e)
+  , testCase "describeHttpException: a bad URL names it" $
+      assertBool "names the URL" ("nope" `isInfixOf` describeHttpException (HC.InvalidUrlException "nope" "Invalid URL"))
   , testCase "redactHeader: credential headers are redacted, others kept" $ do
       let redacted n = snd (redactHeader (CI.mk n, "secret"))
       mapM_ (\n -> assertEqual (BS.unpack n) "[REDACTED]" (redacted n))

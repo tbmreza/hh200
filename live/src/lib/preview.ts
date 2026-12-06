@@ -1,7 +1,7 @@
 // Pure, client-side "preview before commit" for the Run form.
 //
 // Mirrors what the CLI can foresee from its flags (`--nvu`, `--duration`) and
-// flags what it cannot until a `--debug-config`-style backend endpoint exists
+// flags what it cannot until a `hh200 analyze`-style backend endpoint exists
 // (e.g. the rate limit, which is resolved from the script header/environment).
 // The authoritative pre-flight now comes from `POST /api/run/plan`; this
 // module is the instant, optimistic fallback.
@@ -30,7 +30,7 @@ export function previewRun(config: RunConfig): RunPreview {
   const rateLimit: Foreseeable<number> = {
     known: false,
     reason:
-      'resolved from the script header/environment (--debug-config), not yet available in the UI',
+      'resolved from the script header/environment (hh200 analyze), not yet available in the UI',
   };
 
   const totalRequests: Foreseeable<number> = singleShot

@@ -55,7 +55,6 @@ data Args = Args
   { mode ::        MainThread
   , source ::      Maybe String  -- used for both FilePath and Snippet sources
   , version ::     Bool
-  , debugConfig :: Bool
   , call ::        Bool
   , nvu ::         Int
   , duration ::    Int
@@ -169,7 +168,6 @@ inst = info (helper <*> (subcommands <|> mainCommand))
 mainCommand :: Parser Args
 mainCommand = build <$> sourceArgument
                     <*> versionFlag
-                    <*> debugConfigFlag
                     <*> callFlag
                     <*> nvuOption
                     <*> durationOption
@@ -180,11 +178,10 @@ mainCommand = build <$> sourceArgument
                     <*> curlFlag
                     <*> emitHhsFlag
     where
-    build :: Maybe String -> Bool -> Bool -> Bool -> Int -> Int -> Maybe Int -> Bool -> Bool -> [String] -> Bool -> Bool -> Args
-    build src ver dbg cl n dur lspP lspS mcpS vs cu em = mkArgs
+    build :: Maybe String -> Bool -> Bool -> Int -> Int -> Maybe Int -> Bool -> Bool -> [String] -> Bool -> Bool -> Args
+    build src ver cl n dur lspP lspS mcpS vs cu em = mkArgs
       { source      = src
       , version     = ver
-      , debugConfig = dbg
       , call        = cl
       , nvu         = n
       , duration    = dur
@@ -212,14 +209,6 @@ nvuOption = option auto
  <> help "Number of virtual users"
  <> value 1
  <> showDefault
-  )
- 
-debugConfigFlag :: Parser Bool
-debugConfigFlag = switch
-  ( long "debug-config"
- <> short 'F'
- <> help "Read environment and script header to determine config values \
-         \without executing the script's side-effects (deprecated: use `hh200 analyze`)"
   )
  
 callFlag :: Parser Bool
@@ -329,10 +318,6 @@ go Args { mode = Generate { generateOut } } = do
 -- Analyze (static-check / config-resolution) mode.
 -- hh200 analyze flow.hhs [--json] [--out PATH]
 go Args { mode = Analyze { analyzeOpts } } = runAnalyze analyzeOpts
-
--- Deprecated alias: hh200 flow.hhs --debug-config
-go Args { source = Just path, debugConfig = True } =
-    runAnalyze (AnalyzeOptions (Just path) FmtText Nothing)
 
 -- curl snippet, run without a shell, or printed as .hhs.
 -- hh200 --curl send.sh [--emit-hhs]
@@ -482,7 +467,6 @@ mkArgs :: Args
 mkArgs = Args { mode = HttpLoad
               , source = Nothing
               , version = False
-              , debugConfig = False
               , call = False
               -- , rps = False
               , nvu = 1
