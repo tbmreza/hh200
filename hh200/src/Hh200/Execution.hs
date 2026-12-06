@@ -108,7 +108,8 @@ import qualified Network.HTTP.Client.Internal as HI
 import qualified BEL
 import qualified Hh200.Http as Http
 import qualified Network.HTTP.Client as HCE (HttpException (..), HttpExceptionContent (..))
-import           Control.Exception        (displayException)
+import           Control.Exception        (displayException, fromException)
+import qualified Network.TLS as TLS
 import           Hh200.Inputs (FilePolicy, defaultFilePolicy, ScriptInputError (..), readVarValue)
 import           Hh200.Database (CapturedRequest (..), RequestRow (..), RequestHeaderRow (..), RequestBodyRow (..))
 import           Hh200.Types
@@ -288,6 +289,7 @@ data CourierCtx = CourierCtx
   { courierName    :: Text
   , courierCapture :: Maybe CaptureCtx
   , courierFiles   :: FilePolicy  -- ^ where @file,@/@base64-file,@ paths resolve
+  , courierManager :: Http.Manager  -- ^ reused across iterations (connection pool)
   }
 
 -- | The reader environment threaded through 'ProcM': the shared HTTP manager
@@ -311,14 +313,13 @@ data CaptureCtx = CaptureCtx
 runScriptMWith :: CourierCtx -> Script -> Env -> IO ()
 runScriptMWith ctx script env = do
     let course :: ProcM CallItem = courseFrom (Just ctx) script
-    mgr <- Http.newManager True
-    _undefined <- Tf.runRWST (runMaybeT course) (RunCtx mgr (courierCapture ctx) (courierFiles ctx)) env
+    _undefined <- Tf.runRWST (runMaybeT course) (RunCtx (courierManager ctx) (courierCapture ctx) (courierFiles ctx)) env
     pure ()
 
 runScriptM :: Script -> Env -> IO ()
 runScriptM script env = do
     let course :: ProcM CallItem = courseFrom Nothing script
-    mgr <- Http.newManager True
+    mgr <- Http.newManager
     _undefined <- Tf.runRWST (runMaybeT course) (RunCtx mgr Nothing defaultFilePolicy) env
     pure ()
 
@@ -712,7 +713,31 @@ describeHttpException (HCE.HttpExceptionRequest _ content) = case content of
     HCE.ConnectionFailure e -> "connection failed: " ++ displayException e
     HCE.ConnectionTimeout   -> "connection timed out"
     HCE.ResponseTimeout     -> "no response before the timeout"
+    HCE.InternalException se
+        | Just tlsErr <- fromException se -> "TLS: " ++ describeTlsException tlsErr
     other                   -> show other
+
+-- | The reason inside a TLS failure. @tls@ already words certificate problems
+-- for people ("certificate has unknown CA", "certificate has expired",
+-- "certificate rejected: [NameMismatch ...]"); this strips the wrapping.
+describeTlsException :: TLS.TLSException -> String
+describeTlsException ex = case ex of
+    TLS.HandshakeFailed e      -> "handshake failed: " ++ describeTlsError e
+    TLS.Terminated _ reason e  -> reason ++ ": " ++ describeTlsError e
+    TLS.PostHandshake e        -> describeTlsError e
+    TLS.Uncontextualized e     -> describeTlsError e
+    other                      -> show other
+
+describeTlsError :: TLS.TLSError -> String
+describeTlsError e = case e of
+    TLS.Error_Protocol msg _         -> msg
+    TLS.Error_Protocol_Warning msg _ -> msg
+    TLS.Error_Certificate msg        -> msg
+    TLS.Error_HandshakePolicy msg    -> msg
+    TLS.Error_Misc msg               -> msg
+    TLS.Error_EOF                    -> "the server closed the connection"
+    TLS.Error_Packet_Parsing _       -> "the server did not answer with TLS (is it plain HTTP?)"
+    other                            -> show other
 
 -- | Print a debug line to stderr, but only when @HH200_DEBUG@ is set. Purely a
 -- diagnostic aid (e.g. verifying a Resend email run); normal runs stay quiet.

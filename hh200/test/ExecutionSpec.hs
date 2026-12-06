@@ -14,6 +14,7 @@ import qualified Data.CaseInsensitive as CI
 import qualified Data.HashMap.Strict as HM
 import           Data.List (isInfixOf)
 import           Control.Exception (toException)
+import qualified Network.TLS as TLS
 
 import qualified Data.ByteString.Lazy.Char8 as L8
 import qualified Data.Aeson as Aeson
@@ -147,6 +148,15 @@ phase0Tests = testGroup "phase 0"
       let e = HC.HttpExceptionRequest req (HC.ConnectionFailure (toException (userError "Connection refused")))
       assertBool "mentions the connection" ("connection failed" `isInfixOf` describeHttpException e)
       assertBool "keeps the cause" ("Connection refused" `isInfixOf` describeHttpException e)
+  , testCase "describeHttpException: TLS certificate failures read as such" $ do
+      req <- HC.parseRequest "https://127.0.0.1:1/"
+      let tlsFail err = HC.HttpExceptionRequest req (HC.InternalException (toException (TLS.HandshakeFailed err)))
+      assertEqual "unknown CA"
+          "TLS: handshake failed: certificate has unknown CA"
+          (describeHttpException (tlsFail (TLS.Error_Protocol "certificate has unknown CA" TLS.UnknownCa)))
+      assertEqual "expired"
+          "TLS: handshake failed: certificate has expired"
+          (describeHttpException (tlsFail (TLS.Error_Protocol "certificate has expired" TLS.CertificateExpired)))
   , testCase "describeHttpException: a bad URL names it" $
       assertBool "names the URL" ("nope" `isInfixOf` describeHttpException (HC.InvalidUrlException "nope" "Invalid URL"))
   , testCase "redactHeader: credential headers are redacted, others kept" $ do

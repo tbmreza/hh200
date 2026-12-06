@@ -64,6 +64,7 @@ library:
   - network
   - http-client
   - http-client-tls
+  - tls
   - bytestring
   - base64-bytestring
   - mtl
@@ -137,6 +138,7 @@ tests:
     - case-insensitive
     - bel-expr
     - http-client
+    - tls
     - http-types
     - network
     - scotty

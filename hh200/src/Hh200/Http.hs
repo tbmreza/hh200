@@ -20,16 +20,12 @@ type Response = HC.Response LBS.ByteString
 type RequestBody = HC.RequestBody
 type HttpException = HC.HttpException
 
--- newManager :: Bool -> IO Manager
--- newManager useTls = if useTls
---     then HC.newManager HCT.tlsManagerSettings
---     else HC.newManager HC.defaultManagerSettings
-newManager :: Bool -> IO Manager
-newManager useTls = if useTls
-    -- then HC.newManager HCT.tlsManagerFork
-    -- ??
-    then HC.newManager HC.defaultManagerSettings
-    else HC.newManager HC.defaultManagerSettings
+-- | A manager for both @http://@ and @https://@. HTTPS verifies the server's
+-- certificate against the system CA store. Create one per worker and keep it
+-- for the worker's lifetime: it pools connections, so later iterations skip
+-- the TCP and TLS handshakes.
+newManager :: IO Manager
+newManager = HC.newManager HCT.tlsManagerSettings
 
 closeManager :: Manager -> IO ()
 closeManager = HC.closeManager

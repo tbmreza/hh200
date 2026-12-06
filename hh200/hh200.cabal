@@ -89,6 +89,7 @@ library
     , strict
     , text
     , time
+    , tls
     , toml-parser
     , transformers
     , unix
@@ -160,6 +161,7 @@ test-suite hh200-test
     , tasty
     , tasty-hunit
     , text
+    , tls
     , transformers
     , unordered-containers
     , vector

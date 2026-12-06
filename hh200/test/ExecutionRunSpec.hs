@@ -9,7 +9,8 @@
 -- @Debug.Trace@ calls around 'jsonSubset') cannot silently change verdicts.
 module ExecutionRunSpec (spec) where
 
-import           Control.Exception (SomeException, fromException, try)
+import           Data.List (isPrefixOf)
+import           Control.Exception (SomeException, bracket, fromException, try)
 import           Data.Aeson (Value (..), decode, object, (.=))
 import qualified Data.Aeson.KeyMap as KeyMap
 import qualified Data.ByteString.Lazy.Char8 as L8
@@ -25,7 +26,12 @@ import           Test.Tasty
 import           Test.Tasty.HUnit
 import qualified Web.Scotty as S
 
-import           Hh200.Execution (AssertionFailure (..), CourierCtx (..), runScriptM, runScriptMWith)
+import           Hh200.Execution (AssertionFailure (..), CourierCtx (..), describeHttpException, runScriptM, runScriptMWith)
+import qualified Hh200.Http as Http
+import           Control.Concurrent (forkIO, killThread)
+import           Control.Monad (forever)
+import qualified Network.Socket as NS
+import qualified Network.Socket.ByteString as NBS
 import           Hh200.Inputs (FilePolicy (..), RunInputs (..), ScriptInputError (..), seedEnv)
 import           Hh200.Curl (curlToScript)
 import           Hh200.Types (CallItem (..), ResponseSpec (..), callItems, rpSquaresNothing, mtRhsDict)
@@ -115,6 +121,23 @@ classifyWith run script = do
             | Just (_ :: AssertionFailure) <- fromException e -> AssertFail
             | Just (_ :: HC.HttpException) <- fromException e -> HttpErr
             | otherwise -> Other (show e)
+
+-- | A server that answers every connection with a plain-HTTP response at
+-- once, without reading: what an @https://@ URL pointed at an HTTP port meets.
+plainHttpServer :: (Int -> IO a) -> IO a
+plainHttpServer k = bracket open NS.close $ \sock -> do
+    port <- fromIntegral <$> NS.socketPort sock
+    bracket (forkIO (forever (serve sock))) killThread $ \_ -> k port
+  where
+    open = do
+        sock <- NS.socket NS.AF_INET NS.Stream NS.defaultProtocol
+        NS.bind sock (NS.SockAddrInet 0 (NS.tupleToHostAddress (127, 0, 0, 1)))
+        NS.listen sock 8
+        pure sock
+    serve sock = do
+        (conn, _) <- NS.accept sock
+        NBS.sendAll conn "HTTP/1.1 400 Bad Request\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+        NS.close conn
 
 -- | Like 'runOn', but loads the script from a UTF-8 file (the path the CLI
 -- takes), so non-ASCII text in the script survives.
@@ -206,6 +229,16 @@ spec = testGroup "Execution (end-to-end verdicts)"
   , testGroup "transport"
       [ expect HttpErr "connection refused is an HTTP error, not an assertion failure"
           "GET http://127.0.0.1:1/json\nHTTP 200\n"
+      , testCase "https:// speaks TLS: against a plain-HTTP server it is a TLS error" $ do
+          plainHttpServer $ \port -> do
+              parsed <- analyze (Snippet (L8.pack ("GET https://127.0.0.1:" ++ show port ++ "/json\nHTTP 200\n")))
+              script <- either (\e -> assertFailure e >> undefined) pure parsed
+              r <- try (runScriptM script newEnv)
+              case r of
+                  Left (e :: HC.HttpException) ->
+                      assertBool ("a TLS failure, got: " ++ show e)
+                          ("TLS: " `isPrefixOf` describeHttpException e)
+                  Right () -> assertFailure "a plain-HTTP server answered an https:// request"
       ]
   ]
 
@@ -243,9 +276,10 @@ runWith inputs src = do
         case parsed of
             Left err -> assertFailure ("fixture script does not parse: " ++ err ++ "\n" ++ rendered)
                         >> pure (Other "unparsed")
-            Right script ->
-                let ctx = CourierCtx { courierName = "t", courierCapture = Nothing, courierFiles = riFiles inputs }
-                in classifyWith (\s -> runScriptMWith ctx s (seedEnv inputs)) script
+            Right script -> do
+                mgr <- Http.newManager
+                let ctx = CourierCtx { courierName = "t", courierCapture = Nothing, courierFiles = riFiles inputs, courierManager = mgr }
+                classifyWith (\s -> runScriptMWith ctx s (seedEnv inputs)) script
 
 inputsAt :: FilePath -> RunInputs
 inputsAt dir = RunInputs { riVars = HM.empty, riFiles = FilePolicy { fpBaseDir = dir, fpRoot = Nothing } }
@@ -324,7 +358,8 @@ runCurlWith mkInputs snippet expectBody = withFixtureDir $ \dir -> do
                         { rpStatuses = [status200], rpSquares = rpSquaresNothing
                         , rpResponseHeaders = mtRhsDict, rpBody = expectBody } }
                     script' = script { callItems = map expecting (callItems script) }
-                    ctx = CourierCtx { courierName = "t", courierCapture = Nothing, courierFiles = riFiles inputs }
+                mgr <- Http.newManager
+                let ctx = CourierCtx { courierName = "t", courierCapture = Nothing, courierFiles = riFiles inputs, courierManager = mgr }
                 classifyWith (\s -> runScriptMWith ctx s (seedEnv inputs)) script'
 
 phase2Tests :: TestTree
