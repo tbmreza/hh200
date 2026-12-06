@@ -49,6 +49,7 @@ import           Hh200.McpServer (runMcpStdio)
 import           Hh200.Control (ControlSignal (..), controlSocketPath, parseControlSignal, startControlListener)
 import           Hh200.Dashboard (startServer)
 import           Hh200.Runner (ForegroundRun (..), defaultRunName, runForeground)
+import qualified Hh200.Http as Http
 
 
 data Args = Args
@@ -64,6 +65,8 @@ data Args = Args
   , vars ::        [String]  -- ^ raw --var NAME=VALUE arguments
   , curlSnippet :: Bool      -- ^ --curl: SOURCE is a curl snippet (or - for stdin)
   , emitHhs ::     Bool      -- ^ --emit-hhs: print the snippet as .hhs instead of running it
+  , insecure ::    Bool      -- ^ --insecure: don't verify TLS certificates
+  , caCerts ::     [FilePath] -- ^ --cacert PATH: extra CAs to trust (repeatable)
   } deriving (Show, Eq)
 
 data MainThread =
@@ -177,9 +180,11 @@ mainCommand = build <$> sourceArgument
                     <*> varOptions
                     <*> curlFlag
                     <*> emitHhsFlag
+                    <*> insecureFlag
+                    <*> caCertOptions
     where
-    build :: Maybe String -> Bool -> Bool -> Int -> Int -> Maybe Int -> Bool -> Bool -> [String] -> Bool -> Bool -> Args
-    build src ver cl n dur lspP lspS mcpS vs cu em = mkArgs
+    build :: Maybe String -> Bool -> Bool -> Int -> Int -> Maybe Int -> Bool -> Bool -> [String] -> Bool -> Bool -> Bool -> [FilePath] -> Args
+    build src ver cl n dur lspP lspS mcpS vs cu em ins cas = mkArgs
       { source      = src
       , version     = ver
       , call        = cl
@@ -191,6 +196,8 @@ mainCommand = build <$> sourceArgument
       , vars        = vs
       , curlSnippet = cu
       , emitHhs     = em
+      , insecure    = ins
+      , caCerts     = cas
       }
 
 sourceArgument :: Parser (Maybe String)
@@ -249,6 +256,19 @@ curlFlag = switch
 emitHhsFlag :: Parser Bool
 emitHhsFlag = switch
     (long "emit-hhs" <> help "With --curl: print the equivalent .hhs script instead of running it")
+
+insecureFlag :: Parser Bool
+insecureFlag = switch
+    (long "insecure" <> short 'k' <> help "Don't verify TLS certificates (self-signed dev servers); \
+                                          \prefer --cacert, which still checks them")
+
+caCertOptions :: Parser [FilePath]
+caCertOptions = many $ strOption
+  ( long "cacert"
+ <> metavar "PATH"
+ <> help "Also trust the CA certificate(s) in PATH, a PEM file or a directory \
+         \of them, on top of the system store (repeatable)"
+  )
 
 mcpStdioFlag :: Parser Bool
 mcpStdioFlag = switch
@@ -421,9 +441,17 @@ goMode script args = do
                 hPutStrLn stderr ("error: " ++ err)
                 exitWith (ExitFailure 1)
         let baseDir = if call args then "." else maybe "." takeDirectory (source args)
+            tls = Http.TlsOptions { Http.tlsCaCerts = caCerts args, Http.tlsInsecure = insecure args }
+        -- A bad --cacert is reported here: inside a run it would only fail
+        -- the worker.
+        forM_ (caCerts args) $ \p -> Http.loadCaStore p >>= either
+            (\err -> hPutStrLn stderr ("error: " ++ err) >> exitWith (ExitFailure 1))
+            (const (pure ()))
+        mapM_ (hPutStrLn stderr) (Http.tlsWarnings tls)
         pure RunInputs
             { riVars = externalVars environment cliVars
             , riFiles = FilePolicy { fpBaseDir = baseDir, fpRoot = Nothing }
+            , riTls = tls
             }
 
     testSimple :: RunInputs -> IO ()
@@ -477,5 +505,7 @@ mkArgs = Args { mode = HttpLoad
               , vars = []
               , curlSnippet = False
               , emitHhs = False
+              , insecure = False
+              , caCerts = []
               -- , browse = Nothing
               }

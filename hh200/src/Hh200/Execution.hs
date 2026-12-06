@@ -319,7 +319,7 @@ runScriptMWith ctx script env = do
 runScriptM :: Script -> Env -> IO ()
 runScriptM script env = do
     let course :: ProcM CallItem = courseFrom Nothing script
-    mgr <- Http.newManager
+    mgr <- Http.newManager Http.defaultTlsOptions
     _undefined <- Tf.runRWST (runMaybeT course) (RunCtx mgr Nothing defaultFilePolicy) env
     pure ()
 

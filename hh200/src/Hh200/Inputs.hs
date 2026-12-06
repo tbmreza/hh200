@@ -19,6 +19,7 @@ module Hh200.Inputs
     , readVarValue
     ) where
 
+import           Hh200.Http (TlsOptions, defaultTlsOptions)
 import           Control.Exception (Exception)
 import qualified Data.Aeson as Aeson
 import qualified Data.ByteString as BS
@@ -53,10 +54,11 @@ defaultFilePolicy = FilePolicy { fpBaseDir = ".", fpRoot = Nothing }
 data RunInputs = RunInputs
     { riVars  :: HM.HashMap Text Aeson.Value  -- ^ external variables
     , riFiles :: FilePolicy
+    , riTls   :: TlsOptions                   -- ^ how HTTPS trusts servers
     } deriving (Show, Eq)
 
 defaultRunInputs :: RunInputs
-defaultRunInputs = RunInputs { riVars = HM.empty, riFiles = defaultFilePolicy }
+defaultRunInputs = RunInputs { riVars = HM.empty, riFiles = defaultFilePolicy, riTls = defaultTlsOptions }
 
 -- | A call item can't be sent because of its inputs: an unbound @{{NAME}}@, a
 -- missing file, or a path outside the script root. Raised before any request

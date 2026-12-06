@@ -158,6 +158,28 @@ a fixed subset of bash: `NAME=...` assignments, `$(base64 -w 0 PATH)`, one `curl
 continuations and a heredoc. It never runs a shell, and refuses anything else with a line and
 column. `hh200 --curl send.sh --emit-hhs` prints the equivalent `.hhs`.
 
+## HTTPS
+`https://` URLs work out of the box: hh200 verifies the server's certificate and host name against
+the system CA store. A failed check stops the run with the reason, e.g.
+`TLS: handshake failed: certificate has unknown CA`.
+
+For a server whose certificate the system doesn't trust, such as a dev server with its own CA:
+
+```sh
+hh200 --cacert dev-ca.pem flow.hhs   # also trust this CA; certificates are still verified
+hh200 --insecure flow.hhs            # (-k) skip verification entirely
+```
+
+- `--cacert PATH` takes a PEM file (one or more certificates) or a directory of them, adds them to
+  the system store, and can be repeated. Host names are still checked. A path with no certificates
+  is an error before anything is sent.
+- `--insecure` keeps the connection encrypted but accepts any certificate, so anyone in the path can
+  impersonate the server. hh200 prints a warning on every such run. Prefer `--cacert`.
+
+Both apply to `--curl` runs too. Runs started from the dashboard always verify against the system
+store. TLS 1.2 servers must support the Extended Main Secret extension (RFC 7627); older servers
+fail with `peer does not support Extended Main Secret`.
+
 ## See also
 
 <details>

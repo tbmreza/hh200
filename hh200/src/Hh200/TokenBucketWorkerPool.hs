@@ -41,7 +41,7 @@ data RunState = Running | Paused | Stopped
 courier :: Maybe CaptureCtx -> RunInputs -> Script -> (TVar RunState, Int) -> MVar Bool -> IO ()
 courier    mCapture          inputs       script    (cue, dur)              done = do
     -- (auto)
-    r <- try (Http.newManager >>= loop) :: IO (Either SomeException ())
+    r <- try (Http.newManager (riTls inputs) >>= loop) :: IO (Either SomeException ())
     putMVar done $ case r of
         Left _  -> True
         Right _ -> False
