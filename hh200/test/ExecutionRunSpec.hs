@@ -296,6 +296,15 @@ phase1Tests = testGroup "phase 1: [Vars], files, external variables"
   , expectIn Ok "a file under the script root is allowed"
       (\dir -> FilePolicy dir (Just dir) `asFilesOf` inputsAt dir)
       "POST http://127.0.0.1:PORT/echo\n[Vars]\nNOTE: file,note.txt\n{\"note\": \"{{NOTE}}\"}\nHTTP 200\n{\"body\": {\"note\": \"hello from a file\"}}\n"
+  , expectIn Ok "a body that is one template sends a string variable's text as the body"
+      (\dir -> (inputsAt dir) { riVars = HM.fromList [("BODY", String "{\"a\": 1}")] })
+      "POST http://127.0.0.1:PORT/echo\n{{BODY}}\nHTTP 200\n{\"contentType\": [\"application/json\"], \"body\": {\"a\": 1}}\n"
+  , expectIn Ok "a body that is one template sends a captured object as JSON" inputsAt $
+      "GET http://127.0.0.1:PORT/json\nHTTP 200\n[Captures]\nB: {{jsonpath \"$.b\"}}\n\n"
+      ++ "POST http://127.0.0.1:PORT/echo\n{{B}}\nHTTP 200\n{\"contentType\": [\"application/json\"], \"body\": {\"c\": 2}}\n"
+  , expectIn Ok "a body that is one template and isn't JSON is sent as text/plain"
+      (\dir -> (inputsAt dir) { riVars = HM.fromList [("BODY", String "hello")] })
+      "POST http://127.0.0.1:PORT/echo\n{{BODY}}\nHTTP 200\n{\"contentType\": [\"text/plain\"], \"rawBody\": \"hello\"}\n"
   , expectIn Ok "a URL can start with a template" inputsAt $
       "GET http://127.0.0.1:PORT/json\n[Vars]\nBASE: http://127.0.0.1:PORT\nHTTP 200\n\n"
       ++ "POST {{BASE}}/echo\nContent-Type: application/json\n{\"a\": 1}\nHTTP 200\n{\"body\": {\"a\": 1}}\n"

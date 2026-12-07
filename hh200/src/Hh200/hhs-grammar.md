@@ -35,7 +35,11 @@ bound to `NAME`. Names are bound by:
 
 A request that uses a bare `{{NAME}}` that nothing bound is not sent: hh200
 names the variable and exits non-zero. In a JSON body, a value inside a string
-is escaped as string content; outside a string it is inserted as JSON.
+is escaped as string content; outside a string it is inserted as JSON. A body
+that is a single template, such as `{{BODY}}`, is that value: a string as its
+text (so `--var 'BODY={"a":1}'` sends the object), anything else as JSON. Its
+default `Content-Type` is `application/json` if the result is JSON, else
+`text/plain`.
 
 ### `[Vars]`
 
