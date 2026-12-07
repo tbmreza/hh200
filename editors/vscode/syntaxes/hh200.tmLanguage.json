@@ -36,8 +36,16 @@
     "methods": {
       "patterns": [
         {
+          "comment": "After a method, a URL may start with a {{ }} template.",
+          "match": "\\b((?i:GET|POST|PUT|DELETE|PATCH|OPTIONS|HEAD|TRACE|CONNECT))\\s+(\\{\\{[^}\\n]*\\}\\}[^\\s#]*)",
+          "captures": {
+            "1": { "name": "keyword.control.hh200" },
+            "2": { "name": "markup.underline.link.hh200" }
+          }
+        },
+        {
           "name": "keyword.control.hh200",
-          "match": "\\b(?i:GET|POST|PUT|DELETE|PATCH|OPTIONS|HEAD)\\b"
+          "match": "\\b(?i:GET|POST|PUT|DELETE|PATCH|OPTIONS|HEAD|TRACE|CONNECT)\\b"
         }
       ]
     },
@@ -88,7 +96,7 @@
       "patterns": [
         {
           "name": "punctuation.separator.hh200",
-          "match": "[{}[\\\\\]():./=>]"
+          "match": "[{}\\[\\]\\\\():./=>]"
         }
       ]
     }
