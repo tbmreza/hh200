@@ -40,3 +40,17 @@ asks for it.
   as `[REDACTED]`. `ForegroundRunSpec` already reads runs back and is a good place for it.
 - **Memory:** `rqBody` (`Types.hs`) is a `String`, so a multi-megabyte attachment costs tens of MB
   per in-flight request. Switching bodies to `Text` is a separate refactor.
+
+## Asserting that a response contains a captured value
+
+`[Asserts]` can compare a captured value with one place in a response (`>jsonpath "$.items[0].id"
+== UPDATE_ID`), but can't ask whether a list contains it. `examples/circle_propagation.hhs` needs
+that to check that an update reached a feed: with several virtual users posting to one circle,
+`items[0]` may be another user's update. Options:
+
+- A BEL operator such as `contains` (in `bel-expr`, so a new pinned commit).
+- Templates inside an assert's jsonpath, so `>jsonpath "$.items[?(@.id == {{UPDATE_ID}})]" exists`
+  works. `[Asserts]` lines aren't rendered today.
+
+Measuring how long an update takes to propagate (fan-out on read vs on write) also needs a way to
+retry a request until an assert passes or a deadline passes.
