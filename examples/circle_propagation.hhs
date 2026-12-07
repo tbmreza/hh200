@@ -1,0 +1,27 @@
+## Mauikut: circle update propagation, fan-out on write vs fan-out on read
+## Run the same script against each schema variant; only BASE changes.
+## CIRCLE picks a pre-seeded circle of known size (e.g. c10, c100, c1000).
+## Load profile comes from the CLI: -n virtual users, -t seconds.
+
+"post_update"
+POST {{BASE}}/api/circles/{{CIRCLE}}/updates
+Authorization: Bearer {{TOKEN}}
+Content-Type: application/json
+{
+  "author": "{{USER}}",
+  "kind": "status",
+  "body": "hh200 propagation probe"
+}
+HTTP 201
+[Captures]
+UPDATE_ID: {{jsonpath "$.id"}}
+[Asserts]
+>jsonpath "$.id" != null
+
+"post_update" then "read_feed"
+GET {{BASE}}/api/feed?user={{READER}}&circle={{CIRCLE}}&limit=20
+Authorization: Bearer {{TOKEN}}
+HTTP 200
+[Asserts]
+>header "Content-Type" exists
+>jsonpath "$.items" != null

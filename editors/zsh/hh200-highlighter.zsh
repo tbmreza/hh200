@@ -52,6 +52,7 @@ _zsh_highlight_highlighter_hh200_paint() {
   words=(${(z)buf}) # Split into shell words
 
   local current_pos=0
+  local after_method=0
   for word in $words; do
       local len=${#word}
 
@@ -75,13 +76,17 @@ _zsh_highlight_highlighter_hh200_paint() {
       # Check if word matches our patterns (Case insensitive for methods)
       # setopt localoptions nocasematch # This would affect all matches, lets use (#i) glob flag if possible
 
-      if [[ "$word" == (#i)(GET|POST|PUT|DELETE|PATCH|OPTIONS|HEAD) ]]; then
+      local is_method=0
+      if [[ "$word" == (#i)(GET|POST|PUT|DELETE|PATCH|OPTIONS|HEAD|TRACE|CONNECT) ]]; then
           _zsh_highlight_add_highlight $match_start $match_end hh200:method
+          is_method=1
       elif [[ "$word" == (then|HTTP|Configs|Captures|Asserts) ]]; then
           _zsh_highlight_add_highlight $match_start $match_end hh200:keyword
-      elif [[ "$word" == http* ]]; then
+      elif [[ "$word" == http* ]] || { (( after_method )) && [[ "$word" == '{{'* ]] }; then
+          # After a method, a URL may start with a {{ }} template.
           _zsh_highlight_add_highlight $match_start $match_end hh200:url
       fi
+      after_method=$is_method
 
       current_pos=$match_end
   done

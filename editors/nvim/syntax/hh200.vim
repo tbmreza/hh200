@@ -13,7 +13,7 @@ syn case ignore
 syn match hh200Comment "#.*$"
 
 " Methods
-syn keyword hh200Method GET POST PUT DELETE PATCH OPTIONS HEAD
+syn keyword hh200Method GET POST PUT DELETE PATCH OPTIONS HEAD TRACE CONNECT
 
 " Keywords (Usually Case Sensitive? Keeping them sensitive unless specified otherwise.
 " But 'syn case ignore' applies globally unless 'syn case match' is used.)
@@ -24,8 +24,7 @@ syn case match
 syn keyword hh200Keyword then HTTP Configs Captures Asserts
 syn case ignore
 
-" Strings and URLs
-syn match hh200Url "http[^ \t#]\+"
+" Strings
 syn region hh200String start=+"+ skip=+\\"+ end=+"+
 
 " Numbers
@@ -36,6 +35,12 @@ syn match hh200Identifier "[a-zA-Z_][a-zA-Z0-9\-_]*"
 
 " Delimiters
 syn match hh200Delimiter "[{}[\]():./=>]"
+
+" URLs. After the identifier and delimiter matches, which would otherwise win
+" where they start at the same column (Vim prefers the last one defined).
+syn match hh200Url "http[^ \t#]\+"
+" After a method, a URL may start with a {{ }} template.
+syn match hh200Url "\%(\<\%(get\|post\|put\|delete\|patch\|options\|head\|trace\|connect\)\s\+\)\@<={{[^}]*}}[^ \t#]*"
 
 " JSONPath
 syn match hh200JsonPath "\$[a-zA-Z0-9\._\[\]]*"

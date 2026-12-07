@@ -25,6 +25,7 @@ module Hh200.Execution
   , HhRequestBody(..)
   , BodyPart(..)
   , bodyPartToPart
+  , renderBody
   , renderJsonBody
   , renderTextBody
   , redactHeader
@@ -402,11 +403,17 @@ buildRequest mcc env CallItem { ciRequestSpec = RequestSpec { rqMethod
     handleBody :: HI.Request -> String -> [(HeaderName, BS.ByteString)] -> IO HI.Request
     handleBody req renderedForm hs = do
         bodyContent <- if null renderedForm
-            then TE.encodeUtf8 <$> (if looksLikeJson rqBody then renderJsonBody else renderTextBody) env (Text.pack rqBody)
+            then TE.encodeUtf8 <$> renderBody env (Text.pack rqBody)
             else pure (TE.encodeUtf8 (Text.pack renderedForm))
-        let contentType
+        -- A body that is one template is JSON if its value is: the template
+        -- itself only looks like JSON.
+        let bodyIsJson = case loneTemplate (Text.pack rqBody) of
+                Just _  -> maybe False (const True)
+                               (Aeson.decode (BL.fromStrict bodyContent) :: Maybe Aeson.Value)
+                Nothing -> looksLikeJson rqBody
+            contentType
                 | not (null renderedForm)   = "application/x-www-form-urlencoded"
-                | looksLikeJson rqBody      = "application/json"
+                | bodyIsJson                = "application/json"
                 | otherwise                 = "text/plain"
             userSetsContentType = any ((== "content-type") . CaseInsensitive.foldedCase . fst) hs
             headers
@@ -847,6 +854,28 @@ renderRequestCookies env' (Just (RequestSquareCookies (RhsDict ck))) = do
     let cookieHeader = BS.pack $ intercalate "; " pairs
     pure [(CaseInsensitive.mk "Cookie", cookieHeader)]
 renderRequestCookies _ _ = pure []
+
+-- | Interpolate a request body. A body that is one template, such as
+-- @{{BODY}}@, is that value: a string as its text (so @--var 'BODY={"a":1}'@
+-- sends the object), anything else as its JSON encoding. Any other body that
+-- looks like JSON goes through 'renderJsonBody', the rest 'renderTextBody'.
+renderBody :: BEL.Env -> Text -> IO Text
+renderBody env body = case loneTemplate body of
+    Just expr -> pure $ case BEL.evalText env (Text.strip expr) of
+        Aeson.String s -> s
+        other -> jsonText other
+    Nothing
+        | Text.take 1 (Text.stripStart body) `elem` ["{", "["] -> renderJsonBody env body
+        | otherwise -> renderTextBody env body
+
+-- | The expression of a body that is exactly one @{{ }}@ template (surrounding
+-- whitespace aside).
+loneTemplate :: Text -> Maybe Text
+loneTemplate body = do
+    inner <- Text.stripPrefix "{{" (Text.strip body) >>= Text.stripSuffix "}}"
+    if "{{" `Text.isInfixOf` inner || "}}" `Text.isInfixOf` inner
+        then Nothing
+        else Just inner
 
 -- | Interpolate @{{expr}}@ in a request body, JSON-aware.
 --

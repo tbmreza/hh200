@@ -12,12 +12,39 @@ response  := ["HTTP" codes newline] [headers] [squares] [body] newline
 
 - `method` is `GET POST PUT DELETE PATCH OPTIONS HEAD TRACE CONNECT`
   (case-insensitive), default `GET`.
+- `url` starts with `http`, or, after a method, with a `{{ }}` template,
+  so one script can target several hosts: `GET {{BASE}}/api/feed`. The
+  template must render to the start of a URL, scheme included. Without a
+  method, a line starting with `{` is a body.
 - `codes` is a list of expected status codes; default `200`.
 - `headers` are `Key: value` lines.
 - `body` is a JSON `{ ... }` object.
 - Request `squares`: `[Configs] [Query] [Form]|[FormParams]
   [MultipartFormData] [Cookies] [Vars]`.
 - Response `squares`: `[Captures] [Asserts]`.
+
+## Item names
+
+A call item can be named with a quoted string, on the line above its request
+or on the same line. `"a" "b" then "c"` names the item `c` and says it depends
+on `a` and `b`:
+
+```hhs
+"post_update"
+POST http://localhost:8080/api/updates
+{ "body": "hello" }
+HTTP 201
+[Captures]
+UPDATE_ID: {{jsonpath "$.id"}}
+
+"post_update" then "read_feed"
+GET http://localhost:8080/api/feed
+HTTP 200
+```
+
+Items run in file order, so a dependency must name an earlier item, and each
+name may be used once; otherwise the script doesn't parse. Names label the
+item in error messages.
 
 ## Variables
 
@@ -31,7 +58,11 @@ bound to `NAME`. Names are bound by:
 
 A request that uses a bare `{{NAME}}` that nothing bound is not sent: hh200
 names the variable and exits non-zero. In a JSON body, a value inside a string
-is escaped as string content; outside a string it is inserted as JSON.
+is escaped as string content; outside a string it is inserted as JSON. A body
+that is a single template, such as `{{BODY}}`, is that value: a string as its
+text (so `--var 'BODY={"a":1}'` sends the object), anything else as JSON. Its
+default `Content-Type` is `application/json` if the result is JSON, else
+`text/plain`.
 
 ### `[Vars]`
 

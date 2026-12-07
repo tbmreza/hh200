@@ -210,7 +210,7 @@ data CallItem = CallItem
 data LexedUrl =
     LexedUrlFull String
   | LexedUrlSegments [BEL.Part]
-    deriving (Show)
+    deriving (Show, Eq)
 
 data RequestSquare =
     RequestSquareConfigs RhsDict

@@ -687,15 +687,16 @@ curlToScript src = do
     Right (Script { config = defaultScriptConfig, callItems = [ci], index = emptyDocIndex }, warnings)
 
 -- | The @.hhs@ equivalent of a lowered call item, when @.hhs@ can express it:
--- the URL must start with @http@ and the body must be a JSON object.
+-- the URL must start with @http@ or a template, and the body must be a JSON
+-- object.
 emitHhs :: CallItem -> Either String String
 emitHhs ci = do
     let rs = ciRequestSpec ci
         url = case rqUrl rs of
             LexedUrlFull s -> s
             LexedUrlSegments ps -> concatMap partText ps
-    unless ("http" `isPrefixOf` url) $
-        Left ("the URL " ++ url ++ " doesn't start with http, which .hhs requires; run the snippet with --curl instead")
+    unless ("http" `isPrefixOf` url || "{{" `isPrefixOf` url) $
+        Left ("the URL " ++ url ++ " doesn't start with http or a template, which .hhs requires; run the snippet with --curl instead")
     let body = trim (rqBody rs)
     unless (null body || (take 1 body == "{" && take 1 (reverse body) == "}")) $
         Left "the body isn't a JSON object, which .hhs can't express; run the snippet with --curl instead"

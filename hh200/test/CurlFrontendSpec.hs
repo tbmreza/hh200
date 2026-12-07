@@ -277,8 +277,17 @@ emitTests = testGroup "--emit-hhs"
     , testCase "a form body can't be emitted" $ do
         (ci, _) <- lowered "curl -d 'a=1' http://x/\n"
         assertBool "refused" (either ("JSON object" `isInfixOf`) (const False) (emitHhs ci))
-    , testCase "a URL that doesn't start with http can't be emitted" $ do
+    , testCase "a URL that starts with a variable emits .hhs that parses back" $ do
         (ci, _) <- lowered "curl \"$BASE/x\"\n"
+        text <- either (\e -> assertFailure e >> fail "unreachable") pure (emitHhs ci)
+        r <- analyze (snippet text)
+        case r of
+            Left err -> assertFailure ("emitted .hhs doesn't parse: " ++ err ++ "\n" ++ text)
+            Right script -> case callItems script of
+                [back] -> assertEqual "url" (rqUrl (ciRequestSpec ci)) (rqUrl (ciRequestSpec back))
+                other -> assertFailure ("expected one call item, got " ++ show (length other))
+    , testCase "a URL with another scheme can't be emitted" $ do
+        (ci, _) <- lowered "curl ftp://x/\n"
         assertBool "refused" (either ("http" `isInfixOf`) (const False) (emitHhs ci))
     ]
   where
