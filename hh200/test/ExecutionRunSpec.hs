@@ -296,6 +296,11 @@ phase1Tests = testGroup "phase 1: [Vars], files, external variables"
   , expectIn Ok "a file under the script root is allowed"
       (\dir -> FilePolicy dir (Just dir) `asFilesOf` inputsAt dir)
       "POST http://127.0.0.1:PORT/echo\n[Vars]\nNOTE: file,note.txt\n{\"note\": \"{{NOTE}}\"}\nHTTP 200\n{\"body\": {\"note\": \"hello from a file\"}}\n"
+  , expectIn Ok "a URL can start with a template" inputsAt $
+      "GET http://127.0.0.1:PORT/json\n[Vars]\nBASE: http://127.0.0.1:PORT\nHTTP 200\n\n"
+      ++ "POST {{BASE}}/echo\nContent-Type: application/json\n{\"a\": 1}\nHTTP 200\n{\"body\": {\"a\": 1}}\n"
+  , expectIn InputErr "an unbound template at the start of a URL is refused before sending" inputsAt
+      "GET {{BASE}}/json\nHTTP 200\n"
   , expectIn InputErr "a missing file is refused before sending" inputsAt
       "POST http://127.0.0.1:1/echo\n[Vars]\nIMG: base64-file,nope.png\n{\"c\": \"{{IMG}}\"}\n"
   , expectIn InputErr "file, refuses non-UTF-8 bytes" inputsAt

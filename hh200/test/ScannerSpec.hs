@@ -30,6 +30,7 @@ spec = testGroup "Scanner and Parser"
   , testScanner_lrResponseOrder
   , testScanner_lrRequestConfigs
   , testScanner_vars
+  , testScanner_templatedUrl
   ]
 
 testScanner_lrBasic :: TestTree
@@ -201,3 +202,48 @@ testScanner_vars = testGroup "[Vars] square"
                 (ci : _) -> pure (Hh.ciRequestSpec ci)
                 [] -> assertFailure "no call items" >> fail "unreachable"
             Left (err, _) -> assertFailure ("Failed to parse: " ++ err) >> fail "unreachable"
+
+-- | The URL and body of the only call item in a script.
+onlyRequest :: String -> IO (Hh.LexedUrl, String)
+onlyRequest input = do
+    tokens <- scanTokens input
+    res <- runExceptT (Hh.parse tokens)
+    case res of
+        Right sc | [ci] <- Hh.callItems sc ->
+            let rs = Hh.ciRequestSpec ci in pure (Hh.rqUrl rs, Hh.rqBody rs)
+        Right sc -> assertFailure ("expected one call item, got " ++ show (length (Hh.callItems sc)))
+        Left (e, _) -> assertFailure e
+
+testScanner_templatedUrl :: TestTree
+testScanner_templatedUrl = testGroup "a URL starting with a template"
+  [ testCase "lexes as one URL token after a method" $ do
+      tokens <- scanTokens "GET {{BASE}}/api/feed?user={{READER}}&limit=20\n"
+      case tokens of
+          [Hh.METHOD _ "GET", Hh.URL _ u, Hh.LN _] ->
+              assertEqual "url" "{{BASE}}/api/feed?user={{READER}}&limit=20" u
+          _ -> assertFailure (show tokens)
+
+  , testCase "parses into template parts" $ do
+      (url, _) <- onlyRequest "POST {{BASE}}/api/circles/{{CIRCLE}}/updates\nHTTP 201\n"
+      assertEqual "url" (Hh.LexedUrlSegments
+          [BEL.L "BASE", BEL.R "/api/circles/", BEL.L "CIRCLE", BEL.R "/updates"]) url
+
+  , testCase "may be the whole URL" $ do
+      (url, _) <- onlyRequest "GET {{URL}}\nHTTP 200\n"
+      assertEqual "url" (Hh.LexedUrlSegments [BEL.L "URL"]) url
+
+  , testCase "may have spaces inside the template" $ do
+      (url, _) <- onlyRequest "GET {{ BASE }}/x\n"
+      assertEqual "url" (Hh.LexedUrlSegments [BEL.L " BASE ", BEL.R "/x"]) url
+
+  , testCase "leaves the JSON body after it a body" $ do
+      (_, body) <- onlyRequest "POST {{BASE}}/x\nContent-Type: application/json\n{\n  \"a\": \"{{A}}\"\n}\nHTTP 201\n"
+      assertEqual "body" "{\n  \"a\": \"{{A}}\"\n}" body
+
+  , testCase "isn't a URL without a method: a lone template line stays a body" $ do
+      tokens <- scanTokens "POST http://x/\n{{BODY}}\n"
+      case tokens of
+          [Hh.METHOD _ _, Hh.URL _ _, Hh.LN _, Hh.BRACE_ENCLOSED _ b, Hh.LN _] ->
+              assertEqual "body" "{{BODY}}" b
+          _ -> assertFailure (show tokens)
+  ]

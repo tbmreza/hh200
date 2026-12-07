@@ -12,6 +12,10 @@ response  := ["HTTP" codes newline] [headers] [squares] [body] newline
 
 - `method` is `GET POST PUT DELETE PATCH OPTIONS HEAD TRACE CONNECT`
   (case-insensitive), default `GET`.
+- `url` starts with `http`, or, after a method, with a `{{ }}` template,
+  so one script can target several hosts: `GET {{BASE}}/api/feed`. The
+  template must render to the start of a URL, scheme included. Without a
+  method, a line starting with `{` is a body.
 - `codes` is a list of expected status codes; default `200`.
 - `headers` are `Key: value` lines.
 - `body` is a JSON `{ ... }` object.

@@ -11,8 +11,8 @@ $digit = [0-9]
 tokens :-
     $white+   ;
     "#".*     ;
-    $newline  { tok (\p _ -> LN p) }
-    \\n       { tok (\p _ -> LN p) }
+    $newline  { endOfLine }
+    \\n       { endOfLine }
 
     [Gg][Ee][Tt]
   | [Pp][Oo][Ss][Tt]
@@ -22,7 +22,7 @@ tokens :-
   | [Oo][Pp][Tt][Ii][Oo][Nn][Ss]
   | [Hh][Ee][Aa][Dd]
   | [Tt][Rr][Aa][Cc][Ee]
-  | [Cc][Oo][Nn][Nn][Ee][Cc][Tt]  { tok (\p s -> METHOD p s) }
+  | [Cc][Oo][Nn][Nn][Ee][Cc][Tt]  { afterMethod }
 
     \{       { tokBraceEnclosed }
     \}       { tok (\p _ -> BRACE_CLS p) }
@@ -51,7 +51,13 @@ tokens :-
     $digit+  { tok (\p s -> DIGITS p s) }
     [\.\/=]  { tok (\p _ -> SEP p) }
 
-    http [$printable # [$newline $white \#]]+   { tok (\p s -> URL p s) }
+    http [$printable # [$newline $white \#]]+   { urlTok }
+
+    -- Right after a method, a URL can also start with a template, as in
+    -- @GET {{BASE}}/x@. Only there: elsewhere a line starting with @{@ is a
+    -- body, which may itself be a lone @{{BODY}}@. The template may hold
+    -- spaces (@{{ BASE }}@); the rest of the URL may not.
+    <url> \{\{ [$printable # [\} $newline]]* \}\} [$printable # [$newline $white \#]]*  { urlTok }
 
     [$alpha \_] [$alpha $digit \- \_]*  { tok (\p s -> IDENTIFIER p s) }
 
@@ -65,6 +71,17 @@ tokens :-
 
 tok :: (AlexPosn -> String -> Token) -> AlexInput -> Int -> Alex Token
 tok f (p, _, _, s) len = return (f p (take len s))
+
+-- | A method puts the lexer in the @url@ start code, where a URL may start
+-- with a template; the URL or the end of the line puts it back.
+afterMethod :: AlexInput -> Int -> Alex Token
+afterMethod inp len = alexSetStartCode url >> tok (\p s -> METHOD p s) inp len
+
+urlTok :: AlexInput -> Int -> Alex Token
+urlTok inp len = alexSetStartCode 0 >> tok (\p s -> URL p s) inp len
+
+endOfLine :: AlexInput -> Int -> Alex Token
+endOfLine inp len = alexSetStartCode 0 >> tok (\p _ -> LN p) inp len
 
 -- (auto) tokBraceEnclosed, scanBalanced, advancePos  acquire by supporting nested json objects
 tokBraceEnclosed :: AlexInput -> Int -> Alex Token
