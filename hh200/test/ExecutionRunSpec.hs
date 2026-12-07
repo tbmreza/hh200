@@ -408,6 +408,21 @@ phase1Tests = testGroup "phase 1: [Vars], files, external variables"
   , expectIn Ok "a body that is one template sends a captured object as JSON" inputsAt $
       "GET http://127.0.0.1:PORT/json\nHTTP 200\n[Captures]\nB: {{jsonpath \"$.b\"}}\n\n"
       ++ "POST http://127.0.0.1:PORT/echo\n{{B}}\nHTTP 200\n{\"contentType\": [\"application/json\"], \"body\": {\"c\": 2}}\n"
+  , expectIn Ok "a captured number equals the same number in a later [Asserts]" inputsAt $
+      "GET http://127.0.0.1:PORT/json\nHTTP 200\n[Captures]\nA: {{jsonpath \"$.a\"}}\n\n"
+      ++ "GET http://127.0.0.1:PORT/json\nHTTP 200\n[Asserts]\n>jsonpath \"$.a\" == A\n>A == 1\n"
+  , expectIn AssertFail "a captured number doesn't equal its text" inputsAt $
+      "GET http://127.0.0.1:PORT/json\nHTTP 200\n[Captures]\nA: {{jsonpath \"$.a\"}}\n\n"
+      ++ "GET http://127.0.0.1:PORT/json\nHTTP 200\n[Asserts]\n>A == \"1\"\n"
+  , expectIn Ok "a [Vars] entry that is one template keeps a captured number's type" inputsAt $
+      "GET http://127.0.0.1:PORT/json\nHTTP 200\n[Captures]\nA: {{jsonpath \"$.a\"}}\n\n"
+      ++ "GET http://127.0.0.1:PORT/json\n[Vars]\nM: {{A}}\nHTTP 200\n[Asserts]\n>jsonpath \"$.a\" == M\n"
+  , expectIn Ok "a captured number is spliced into a JSON body unquoted" inputsAt $
+      "GET http://127.0.0.1:PORT/json\nHTTP 200\n[Captures]\nA: {{jsonpath \"$.a\"}}\n\n"
+      ++ "POST http://127.0.0.1:PORT/echo\n{\"n\": {{A}}, \"s\": \"{{A}}\"}\nHTTP 200\n{\"body\": {\"n\": 1, \"s\": \"1\"}}\n"
+  , expectIn Ok "a capture with text around its template is a string" inputsAt $
+      "GET http://127.0.0.1:PORT/json\nHTTP 200\n[Captures]\nT: id-{{jsonpath \"$.a\"}}\n\n"
+      ++ "POST http://127.0.0.1:PORT/echo\n{\"t\": {{T}}}\nHTTP 200\n{\"body\": {\"t\": \"id-1\"}}\n"
   , expectIn Ok "a body that is one template and isn't JSON is sent as text/plain"
       (\dir -> (inputsAt dir) { riVars = HM.fromList [("BODY", String "hello")] })
       "POST http://127.0.0.1:PORT/echo\n{{BODY}}\nHTTP 200\n{\"contentType\": [\"text/plain\"], \"rawBody\": \"hello\"}\n"
