@@ -55,7 +55,7 @@ import           L
     method      { METHOD _ $$ }
 
     url_proto   { URL _ $$ }
-    s           { QUOTED _ $$ }
+    s           { QUOTED _ _ }
     braced      { BRACE_ENCLOSED _ $$ }
     rhs         { RHS _ $$ }
 
@@ -69,25 +69,27 @@ import           L
 
 
 script :: { Script }
-script : crlf call_items { Script { config = defaultScriptConfig, callItems = $2, index = emptyDocIndex } }
+script : crlf call_items {% checkItemNames $2 `thenE` \cis -> returnE (Script { config = defaultScriptConfig, callItems = cis, index = emptyDocIndex }) }
 
-call_items :: { [CallItem] }
+call_items :: { [(CallItem, Maybe NameClause)] }
 call_items : call_item crlf            { [$1] }
            | call_items call_item crlf { $1 ++ [$2] }
 
-call_item :: { CallItem }
-call_item : deps_clause request response { CallItem { ciDeps = deps $1, ciName = itemName $1, ciRequestSpec = $2, ciResponseSpec = Just $3 } }
-          | deps_clause request          { CallItem { ciDeps = deps $1, ciName = itemName $1, ciRequestSpec = $2, ciResponseSpec = Nothing } }
-          | request response             { CallItem { ciDeps = [], ciName = "", ciRequestSpec = $1, ciResponseSpec = Just $2 } }
-          | request                      { CallItem { ciDeps = [], ciName = "", ciRequestSpec = $1, ciResponseSpec = Nothing } }
+-- A call item's name and dependencies may sit on the line(s) above its
+-- request or on the same line. The name tokens are kept for 'checkItemNames'.
+call_item :: { (CallItem, Maybe NameClause) }
+call_item : deps_clause crlf request response { (namedItem $1 $3 (Just $4), Just $1) }
+          | deps_clause crlf request          { (namedItem $1 $3 Nothing, Just $1) }
+          | request response             { (CallItem { ciDeps = [], ciName = "", ciRequestSpec = $1, ciResponseSpec = Just $2 }, Nothing) }
+          | request                      { (CallItem { ciDeps = [], ciName = "", ciRequestSpec = $1, ciResponseSpec = Nothing }, Nothing) }
 
-deps_clause :: { DepsClause }
-deps_clause : deps "then" s { DepsClause { deps = $1, itemName = trimQuotes $3 } }
-            | s             { DepsClause { deps = [], itemName = trimQuotes $1 } }
+deps_clause :: { NameClause }
+deps_clause : deps "then" s { NameClause $1 $3 }
+            | s             { NameClause [] $1 }
 
-deps :: { [String] }
-deps : s      { [trimQuotes $1] }
-     | deps s { $1 ++ [trimQuotes $2] }
+deps :: { [Token] }
+deps : s      { [$1] }
+     | deps s { $1 ++ [$2] }
 
 -- The @opt_*@ productions make the trailing parts of a request/response
 -- optional. Combined with the empty-matchable 'crlf', this yields shift/reduce
@@ -168,7 +170,7 @@ bindings : binding          { RhsDict (HM.fromList [$1]) }
 
 binding :: { Binding }
 binding : identifier crlf     { (Text.pack $1, []) }
-        | identifier s crlf   { (Text.pack $1, [BEL.R (Text.pack (trimQuotes $2))]) }
+        | identifier s crlf   { (Text.pack $1, [BEL.R (Text.pack (trimQuotes (quotedText $2)))]) }
         | identifier rhs crlf { (Text.pack $1, BEL.partitions (Text.pack (stripRhs $2))) }
 
 crlf :: { () }
@@ -177,6 +179,41 @@ crlf : {- empty -}  { }
 
 
 {
+
+-- | A call item's dependencies and name, as the quoted tokens they were
+-- written with (for error positions).
+data NameClause = NameClause [Token] Token
+
+quotedText :: Token -> String
+quotedText (QUOTED _ t) = t
+quotedText _ = ""
+
+nameOf :: Token -> String
+nameOf = trimQuotes . quotedText
+
+namedItem :: NameClause -> RequestSpec -> Maybe ResponseSpec -> CallItem
+namedItem (NameClause depToks nameTok) rq rp =
+    CallItem { ciDeps = map nameOf depToks, ciName = nameOf nameTok, ciRequestSpec = rq, ciResponseSpec = rp }
+
+-- | Items run in file order, so a dependency must name an earlier item, and
+-- names must be unique. The error points at the offending name.
+checkItemNames :: [(CallItem, Maybe NameClause)] -> E [CallItem]
+checkItemNames = go []
+  where
+    go _ [] = returnE []
+    go seen ((ci, Nothing) : rest) = fmap (ci :) (go seen rest)
+    go seen ((ci, Just (NameClause depToks nameTok)) : rest) =
+        case [ d | d <- depToks, nameOf d `notElem` seen ] of
+            (d : _) -> nameError d ("\"" ++ nameOf nameTok ++ "\" depends on \"" ++ nameOf d
+                                    ++ "\", which isn't the name of an earlier item")
+            []
+                | nameOf nameTok `elem` seen ->
+                    nameError nameTok ("\"" ++ nameOf nameTok ++ "\" names two items")
+                | otherwise -> fmap (ci :) (go (nameOf nameTok : seen) rest)
+    nameError t msg = case t of
+        QUOTED (AlexPn _ l c) _ ->
+            failE ("line " ++ show l ++ ", column " ++ show c ++ ": " ++ msg) [t]
+        _ -> failE msg [t]
 
 setResponseSquare sq (a, c) = case sq of
     ResponseSquareCaptures _ -> (Just sq, c)

@@ -23,6 +23,29 @@ response  := ["HTTP" codes newline] [headers] [squares] [body] newline
   [MultipartFormData] [Cookies] [Vars]`.
 - Response `squares`: `[Captures] [Asserts]`.
 
+## Item names
+
+A call item can be named with a quoted string, on the line above its request
+or on the same line. `"a" "b" then "c"` names the item `c` and says it depends
+on `a` and `b`:
+
+```hhs
+"post_update"
+POST http://localhost:8080/api/updates
+{ "body": "hello" }
+HTTP 201
+[Captures]
+UPDATE_ID: {{jsonpath "$.id"}}
+
+"post_update" then "read_feed"
+GET http://localhost:8080/api/feed
+HTTP 200
+```
+
+Items run in file order, so a dependency must name an earlier item, and each
+name may be used once; otherwise the script doesn't parse. Names label the
+item in error messages.
+
 ## Variables
 
 `{{NAME}}` in a URL, header, request square, or body is replaced by the value

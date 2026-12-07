@@ -8,6 +8,7 @@ import Test.Tasty.HUnit
 import Control.Monad.Trans.Except (runExceptT)
 import qualified Data.HashMap.Strict as HM
 import qualified BEL
+import Data.List (isInfixOf)
 
 import Hh200.Types as Hh
 import Hh200.Scanner as Hh
@@ -31,6 +32,7 @@ spec = testGroup "Scanner and Parser"
   , testScanner_lrRequestConfigs
   , testScanner_vars
   , testScanner_templatedUrl
+  , testScanner_itemNames
   ]
 
 testScanner_lrBasic :: TestTree
@@ -246,4 +248,58 @@ testScanner_templatedUrl = testGroup "a URL starting with a template"
           [Hh.METHOD _ _, Hh.URL _ _, Hh.LN _, Hh.BRACE_ENCLOSED _ b, Hh.LN _] ->
               assertEqual "body" "{{BODY}}" b
           _ -> assertFailure (show tokens)
+  ]
+
+-- | Names and dependencies of a script's call items, or the parse error.
+itemNames :: String -> IO (Either String [(String, [String])])
+itemNames input = do
+    tokens <- scanTokens input
+    res <- runExceptT (Hh.parse tokens)
+    pure $ case res of
+        Right sc -> Right [ (Hh.ciName ci, Hh.ciDeps ci) | ci <- Hh.callItems sc ]
+        Left (e, _) -> Left e
+
+-- | The start of the first diagnostic, when the script doesn't parse.
+diagnosticAt :: String -> IO (Maybe (Int, Int), String)
+diagnosticAt input = do
+    r <- Hh.parseWithDiagnostics input
+    pure $ case r of
+        Left (d : _) -> let Hh.SrcSpan p _ = Hh.diagSpan d in (Just p, Hh.diagMessage d)
+        _ -> (Nothing, "")
+
+testScanner_itemNames :: TestTree
+testScanner_itemNames = testGroup "item names and dependencies"
+  [ testCase "a name on the line above its request" $ do
+      r <- itemNames "\"post\"\nPOST http://x/a\nHTTP 201\n\n\"post\" then \"read\"\nGET http://x/b\n"
+      assertEqual "items" (Right [("post", []), ("read", ["post"])]) r
+
+  , testCase "a name on the same line as its request" $ do
+      r <- itemNames "\"a\" GET http://x/a\n"
+      assertEqual "items" (Right [("a", [])]) r
+
+  , testCase "blank lines and comments between a name and its request" $ do
+      r <- itemNames "\"a\"\n\n# about a\nGET http://x/a\n"
+      assertEqual "items" (Right [("a", [])]) r
+
+  , testCase "several dependencies" $ do
+      r <- itemNames "\"a\"\nGET http://x/a\n\n\"b\"\nGET http://x/b\n\n\"a\" \"b\" then \"c\"\nGET http://x/c\n"
+      assertEqual "items" (Right [("a", []), ("b", []), ("c", ["a", "b"])]) r
+
+  , testCase "named and unnamed items mix" $ do
+      r <- itemNames "GET http://x/a\n\n\"b\"\nGET http://x/b\n"
+      assertEqual "items" (Right [("", []), ("b", [])]) r
+
+  , testCase "a dependency on an unknown item is refused at its position" $ do
+      (pos, msg) <- diagnosticAt "\"a\"\nGET http://x/a\n\n\"a\" \"nope\" then \"b\"\nGET http://x/b\n"
+      assertEqual "position" (Just (4, 5)) pos
+      assertBool msg ("\"nope\"" `isInfixOf` msg && "earlier item" `isInfixOf` msg)
+
+  , testCase "a dependency on a later item is refused (items run in file order)" $ do
+      (pos, _) <- diagnosticAt "\"b\" then \"a\"\nGET http://x/a\n\n\"b\"\nGET http://x/b\n"
+      assertEqual "position" (Just (1, 1)) pos
+
+  , testCase "a name used twice is refused at the second" $ do
+      (pos, msg) <- diagnosticAt "\"a\"\nGET http://x/a\n\n\"a\"\nGET http://x/b\n"
+      assertEqual "position" (Just (4, 1)) pos
+      assertBool msg ("names two items" `isInfixOf` msg)
   ]
