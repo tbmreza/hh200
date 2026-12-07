@@ -2,7 +2,7 @@
 
 [![CI](https://github.com/tbmreza/hh200/actions/workflows/ci.yml/badge.svg)](https://github.com/tbmreza/hh200/actions/workflows/ci.yml)
 
-hh200 is distributed as single binary, e.g. `npm install -g @mauikut/hh200`.
+hh200 is distributed as a single binary, e.g. `npm install -g @mauikut/hh200`.
 
 ### Installing on Arch Linux
 
@@ -32,6 +32,28 @@ alone.
 Without pacman, `curl -fsSL https://raw.githubusercontent.com/tbmreza/hh200/main/install.sh | sh`
 installs the latest release tarball into `~/.local/bin`.
 
+#### Nightly builds
+
+Every push to `main` that passes the tests is published to the `nightly` release, with its own
+pacman repository and package, `hh200-nightly` (it replaces `hh200`):
+
+```ini
+[hh200-nightly]
+SigLevel = Optional TrustAll
+Server = https://github.com/tbmreza/hh200/releases/download/nightly
+```
+
+```sh
+sudo pacman -Sy hh200-nightly
+hh200 --version   # 0.0.1 (caf194b18f3a): the commit it was built from
+```
+
+The package version ends in the same hash (`0.0.1.r142.gcaf194b18f3a`), and
+`https://github.com/tbmreza/hh200/releases/download/nightly/nightly.txt` names the commit of the
+current nightly, so a script can tell whether the installed build is behind. `sudo pacman -Sy
+hh200-nightly` installs whatever the repository holds, even after a force-push lowers the version.
+Without pacman, `HH200_VERSION=nightly` makes `install.sh` fetch the nightly tarball.
+
 ```
 +--------------------------------------------------+
 | haskell-stack managed binary                     |
@@ -49,6 +71,10 @@ installs the latest release tarball into `~/.local/bin`.
 |  +---------------+--------------+                |
 |                  |                               |
 |                  +------------> [sqlite]         |
+|                                    ^             |
+|  +------------------------------+  |             |
+|  |   Dashboard Server (Scotty)  |--+             |
+|  +------------------------------+                |
 +--------------------------------------------------+
 ```
 
@@ -130,7 +156,7 @@ auto-skipped by the parser (unsupported `<server>`/`<features>`/`<command>`).
 ### Running
 
 ```
-stack test --test-arguments "--pattern Script"
+stack test --test-arguments "--pattern CurlTest"  # the curl test parser/translator, no server needed
 make curl-tests          # build hh200+ocapi, start the replay server, run the curl suite
 make sync-curl-tests     # refresh vendored data from the pinned upstream tag
 npx @modelcontextprotocol/inspector "$(stack exec -- which hh200)" --mcp-stdio
@@ -206,7 +232,7 @@ grafana/k6 https://github.com/grafana/k6
 </summary>
 Load testing engine providing JavaScript programming interface. To fully
 live the term "load testing" (say, 6-digit number of virtual users), it can
-act a the runner in an orchestrated, distributed load testing grid to
+act as the runner in an orchestrated, distributed load testing grid to
 generate the traffic.
 </details>
 
@@ -221,7 +247,6 @@ URL fragments agree with https://hurl.dev/docs/hurl-file.html#special-characters
 
 ### Development dependencies
 - shelltestrunner (https://github.com/simonmichael/shelltestrunner latest github release: 1.11)
-- php (latest debian stable: 8.4)
 
 #### Database seeding
 
@@ -308,4 +333,3 @@ Open design decisions for the Run screen (start-a-run-from-the-server) vertical 
 | Rate-limit source & precedence | `--rate` flag + optional script-header key; precedence `env > flag > header > default (unlimited)` | No rate limit exists today, so the plan endpoint returns "unknown" until this lands. |
 | Concurrent runs | One at a time; `409` if a run is already `running` | Prevents parallel load tests but matches the single `RunState` model. |
 | Run name uniqueness | Non-unique; auto-generate when blank | Possible display ambiguity vs. blocking re-runs. |
-| `totalRequests` semantics | `nvu × length (callItems script)` for single-shot | More accurate than `nvu`, but requires counting parsed `CallItem`s. |

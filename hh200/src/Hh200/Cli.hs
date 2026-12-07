@@ -31,13 +31,11 @@ import           Data.Aeson (ToJSON (..))
 import qualified Data.Aeson as Json (encode)
 import           Data.Maybe (fromMaybe)
 import           Data.Text (Text, pack)
-import           Data.Version (showVersion)
 import           Database.SQLite.Simple (Connection)
-import qualified Data.ByteString.Char8 as C8
 import qualified Data.ByteString.Lazy as BL
 
 
-import qualified Paths_hh200 (version)
+import           Hh200.Version (versionString)
 import           Hh200.TokenBucketWorkerPool (RunState(..), courier)
 import           Hh200.Types
 import qualified Hh200.Scanner as Scanner
@@ -288,7 +286,7 @@ go :: Args -> IO ()
 -- Print executable version.
 -- hh200 --version
 go Args { version = True } = do
-    putStrLn $ showVersion Paths_hh200.version
+    putStrLn versionString
     System.IO.hFlush stdout
 
 -- Run language server.
@@ -385,7 +383,7 @@ go args@Args { duration = 1, call = False, source = Just path } = do
 -- Inline program execution.
 -- hh200 --call "GET http://localhost:9999/health"
 go args@Args { call = True, source = Just snip } = do
-    analyzed <- Scanner.analyze (Snippet (BL.fromStrict (C8.pack snip)))
+    analyzed <- Scanner.analyze (snippet snip)
     case analyzed of
         Right script -> goMode script args
         Left err -> do

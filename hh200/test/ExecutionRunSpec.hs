@@ -46,7 +46,7 @@ import           System.Directory (createDirectoryIfMissing, removeDirectoryRecu
 import           System.FilePath ((</>))
 import           Hh200.Scanner (analyze)
 import qualified Data.Text as Text
-import           Hh200.Types (Script, Snippet (..), newEnv)
+import           Hh200.Types (Script, Snippet (..), snippet, newEnv)
 
 data Outcome = Ok | AssertFail | HttpErr | InputErr | Other String
     deriving (Show, Eq)
@@ -62,6 +62,7 @@ fixtureApp = do
         S.status status418
         S.text "short and stout"
     S.get "/empty" $ S.raw ""
+    S.get "/unicode" $ S.json (object ["u" .= unicodeText])
     S.get "/tricky" $ S.json (object ["t" .= trickyText])
     -- Echoes what the request carried, so scripts can assert on it with the
     -- usual JSON-subset body check.
@@ -97,13 +98,17 @@ utf8Subject = "caf\233 \10003"
 trickyText :: Text.Text
 trickyText = "say \"hi\" \\ caf\233 \10003"
 
+-- | Characters beyond Latin-1, which a Char8 round trip truncates.
+unicodeText :: Text.Text
+unicodeText = "\10003 \26085\26412"
+
 -- | Run a script (with @PORT@ replaced by the fixture's port) and classify it.
 runOn :: String -> IO Outcome
 runOn src = do
     app <- S.scottyApp fixtureApp
     testWithApplication (pure app) $ \port -> do
         let rendered = replace "PORT" (show port) src
-        parsed <- analyze (Snippet (L8.pack rendered))
+        parsed <- analyze (snippet rendered)
         case parsed of
             Left err -> assertFailure ("fixture script does not parse: " ++ err ++ "\n" ++ rendered)
                         >> pure (Other "unparsed")
@@ -271,6 +276,10 @@ spec = testGroup "Execution (end-to-end verdicts)"
           "GET http://127.0.0.1:PORT/teapot\nHTTP 418\n{\"a\": 1}\n"
       , expect Ok "no body expectation skips the body check"
           "GET http://127.0.0.1:PORT/empty\nHTTP 200\n"
+      , expect Ok "expected body beyond Latin-1 matches the UTF-8 response"
+          ("GET http://127.0.0.1:PORT/unicode\nHTTP 200\n{\"u\": \"" ++ Text.unpack unicodeText ++ "\"}\n")
+      , expect AssertFail "expected body beyond Latin-1 that differs fails"
+          "GET http://127.0.0.1:PORT/unicode\nHTTP 200\n{\"u\": \"\10007 \26085\26412\"}\n"
       ]
   , testGroup "headers"
       [ expect Ok "present response header passes"
@@ -344,7 +353,7 @@ runWith inputs src = do
     app <- S.scottyApp fixtureApp
     testWithApplication (pure app) $ \port -> do
         let rendered = replace "PORT" (show port) src
-        parsed <- analyze (Snippet (L8.pack rendered))
+        parsed <- analyze (snippet rendered)
         case parsed of
             Left err -> assertFailure ("fixture script does not parse: " ++ err ++ "\n" ++ rendered)
                         >> pure (Other "unparsed")
@@ -419,10 +428,10 @@ phase1Tests = testGroup "phase 1: [Vars], files, external variables"
 -- | Lower a curl snippet (with @PORT@ replaced), expect @expectBody@ as a
 -- JSON subset of the echo, and run it under the given inputs.
 runCurlWith :: (FilePath -> RunInputs) -> String -> String -> IO Outcome
-runCurlWith mkInputs snippet expectBody = withFixtureDir $ \dir -> do
+runCurlWith mkInputs snip expectBody = withFixtureDir $ \dir -> do
     app <- S.scottyApp fixtureApp
     testWithApplication (pure app) $ \port ->
-        case curlToScript (replace "PORT" (show port) snippet) of
+        case curlToScript (replace "PORT" (show port) snip) of
             Left d -> assertFailure ("snippet refused: " ++ show d) >> pure (Other "refused")
             Right (script, _) -> do
                 let inputs = mkInputs dir

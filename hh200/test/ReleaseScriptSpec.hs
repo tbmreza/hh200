@@ -25,6 +25,11 @@ spec = testGroup "package-release.sh"
   , testChecksumVerifies
   , testShipsLicense
   , testRefusesWithoutLicense
+  , testTargetArch "Linux" "x86_64" "linux-x86_64"
+  , testTargetArch "Linux" "aarch64" "linux-aarch64"
+  , testTargetArch "Darwin" "arm64" "macos-aarch64"
+  , testTargetArch "Darwin" "x86_64" "macos-x86_64"
+  , testUnsupportedArch
   ]
 
 -- | A scratch workspace: @work/@ is the cwd the script runs in (with a
@@ -150,3 +155,37 @@ testRefusesWithoutLicense = testCase "no LICENSE anywhere: refuses to package" $
     (code, _, err) <- runScript ws { wsScript = isolated </> "package-release.sh" } [] ["v9.9.9"]
     assertBool "non-zero exit" (code /= ExitSuccess)
     assertBool ("explains why: " ++ err) ("LICENSE" `isInfixOf` err)
+
+-- | Put a fake @uname@ on the workspace's PATH that reports @os@ for @-s@ and
+-- @cpu@ for @-m@.
+withUname :: Ws -> String -> String -> IO ()
+withUname ws os cpu = do
+    let f = wsRoot ws </> "fakebin" </> "uname"
+    writeFile f $ unlines
+        [ "#!/bin/sh"
+        , "case \"$1\" in -s) echo '" ++ os ++ "' ;; -m) echo '" ++ cpu ++ "' ;; *) exit 1 ;; esac" ]
+    getPermissions f >>= setPermissions f . setOwnerExecutable True
+
+-- | The tarball is labelled with the build machine's platform, not a hardcoded
+-- linux-x86_64. Linux/x86_64 must stay @linux-x86_64@: install.sh, the npm
+-- package and the AUR package download that name.
+testTargetArch :: String -> String -> String -> TestTree
+testTargetArch os cpu label = testCase ("uname " ++ os ++ "/" ++ cpu ++ " is labelled " ++ label) $
+    withWorkspace $ \ws -> do
+        withUname ws os cpu
+        (code, _, err) <- runScript ws [] ["v9.9.9"]
+        assertEqual ("exit (stderr: " ++ err ++ ")") ExitSuccess code
+        tarball <- findTarball ws "v9.9.9"
+        let name = "hh200-v9.9.9-" ++ label
+        assertEqual "tarball name" (wsWork ws </> "dist" </> name ++ ".tar.gz") tarball
+        listing <- lines <$> readProcess "tar" ["-tzf", tarball] ""
+        assertBool ("top dir is " ++ name ++ ": " ++ show listing)
+            (all (\e -> (name ++ "/") `isPrefixOf` e || e == name) listing)
+
+-- | An unknown platform is refused rather than given a wrong label.
+testUnsupportedArch :: TestTree
+testUnsupportedArch = testCase "unknown architecture: refuses to package" $ withWorkspace $ \ws -> do
+    withUname ws "Linux" "riscv64"
+    (code, _, err) <- runScript ws [] ["v9.9.9"]
+    assertBool "non-zero exit" (code /= ExitSuccess)
+    assertBool ("names the architecture: " ++ err) ("riscv64" `isInfixOf` err)
