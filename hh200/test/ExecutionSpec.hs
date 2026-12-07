@@ -129,6 +129,20 @@ phase0Tests = testGroup "phase 0"
       assertEqual "o" (Just (Aeson.object ["k" Aeson..= ("v" :: Text.Text)])) (Aeson.decodeStrict (TE.encodeUtf8 o))
       n <- renderBody bodyEnv "{{N}}"
       assertEqual "n" "3" n
+  , testCase "renderKeepingType: one template keeps the value's type" $ do
+      n <- renderKeepingType bodyEnv (BEL.partitions "{{N}}")
+      assertEqual "number" (Aeson.Number 3) n
+      o <- renderKeepingType bodyEnv (BEL.partitions "{{O}}")
+      assertEqual "object" (Aeson.object ["k" Aeson..= ("v" :: Text.Text)]) o
+      s <- renderKeepingType bodyEnv (BEL.partitions "{{S}}")
+      assertEqual "string" (Aeson.String tricky) s
+      spaced <- renderKeepingType bodyEnv [BEL.R " ", BEL.L " N ", BEL.R " "]
+      assertEqual "surrounding whitespace aside" (Aeson.Number 3) spaced
+  , testCase "renderKeepingType: text around a template renders a string" $ do
+      v <- renderKeepingType bodyEnv (BEL.partitions "id-{{N}}")
+      assertEqual "string" (Aeson.String "id-3") v
+      two <- renderKeepingType bodyEnv (BEL.partitions "{{N}}{{N}}")
+      assertEqual "two templates" (Aeson.String "33") two
   , testCase "renderBody: two templates aren't one" $ do
       out <- renderBody bodyEnv "{{N}}-{{N}}"
       assertEqual "text" "3-3" out

@@ -30,6 +30,7 @@ module Hh200.Execution
   , renderTextBody
   , redactHeader
   , prepareCallItem
+  , renderKeepingType
   , unboundNames
   , describeHttpException
   ) where
@@ -56,7 +57,7 @@ import           Control.Monad (foldM, forM, mzero)
 import qualified Control.Monad.Trans.RWS.Strict as Tf
 
 import           Data.Traversable (for)
-import           Data.Char (isAlphaNum, isDigit)
+import           Data.Char (isAlphaNum, isDigit, isSpace)
 import           Data.Either (partitionEithers)
 -- import           Data.Maybe (fromMaybe)
 import           Data.Int (Int64)
@@ -609,12 +610,25 @@ courseFrom mcc x = do
 
         ext <- foldlWithKeyM'
             (\ acc bK (bV :: [BEL.Part]) -> do
-                v <- BEL.render acc (Aeson.String "") bV
+                v <- renderKeepingType acc bV
                 pure (acc { BEL.bindings = HM.insert bK v (BEL.bindings acc) }))
             env'
             c
 
         pure (const ext)
+
+-- | The value of a @[Captures]@ or @[Vars]@ entry. An entry that is exactly
+-- one @{{ }}@ template (surrounding whitespace aside) is the template's value
+-- with its JSON type kept, so @{{jsonpath "$.id"}}@ binds the number @5@, not
+-- the string @"5"@, and compares equal to it in @[Asserts]@. Any other entry,
+-- such as @Bearer {{TOKEN}}@, is rendered to a string.
+renderKeepingType :: BEL.Env -> [BEL.Part] -> IO Aeson.Value
+renderKeepingType env parts = case filter (not . blank) parts of
+    [BEL.L expr] -> pure (BEL.evalText env (Text.strip expr))
+    _ -> BEL.render env (Aeson.String "") parts
+  where
+    blank (BEL.R t) = Text.all isSpace t
+    blank _ = False
 
 -- | Evaluate a call item's @[Vars]@ block into the env, then refuse the call
 -- item if any @{{NAME}}@ it sends refers to an unbound variable.
@@ -631,7 +645,7 @@ prepareCallItem policy env ci = do
             _ -> HM.empty
         unboundInVars = unboundIn env (concat (HM.elems varsDict))
     results <- for (HM.toList varsDict) $ \(name, parts) -> do
-        rendered <- BEL.render env (Aeson.String "") parts
+        rendered <- renderKeepingType env parts
         value <- case rendered of
             Aeson.String t -> readVarValue policy t
             other -> pure (Right other)
