@@ -29,6 +29,7 @@ import           Control.Monad (forever)
 import           Hh200.Types
 import           Hh200.Execution (runScriptMWith, CourierCtx(..), CaptureCtx)
 import           Hh200.Inputs (RunInputs (..), seedEnv)
+import qualified Hh200.Http as Http
 
 
 data RunState = Running | Paused | Stopped
@@ -40,13 +41,13 @@ data RunState = Running | Paused | Stopped
 courier :: Maybe CaptureCtx -> RunInputs -> Script -> (TVar RunState, Int) -> MVar Bool -> IO ()
 courier    mCapture          inputs       script    (cue, dur)              done = do
     -- (auto)
-    r <- try loop :: IO (Either SomeException ())
+    r <- try (Http.newManager (riTls inputs) >>= loop) :: IO (Either SomeException ())
     putMVar done $ case r of
         Left _  -> True
         Right _ -> False
     where
 
-    loop = do
+    loop mgr = do
         stop <- atomically $ readTVar cue
         case stop of
             Stopped -> pure ()
@@ -56,15 +57,15 @@ courier    mCapture          inputs       script    (cue, dur)              done
                     case st of
                         Paused -> retry
                         _ -> pure ()
-                loop
+                loop mgr
             Running -> do
-                let courierCtx = CourierCtx { courierName = "hh200a", courierCapture = mCapture, courierFiles = riFiles inputs }  -- ??: freshCourierName
+                let courierCtx = CourierCtx { courierName = "hh200a", courierCapture = mCapture, courierFiles = riFiles inputs, courierManager = mgr }  -- ??: freshCourierName
                 -- Each iteration starts from the external variables only.
                 (runScriptMWith courierCtx) script (seedEnv inputs)
                 threadDelay 4000
                 case dur of
                     0 -> pure ()
-                    _ -> loop
+                    _ -> loop mgr
 
 -- | Configuration for the Rate Limiter
 data RateLimiterConfig = RateLimiterConfig

@@ -41,6 +41,7 @@ import           Hh200.Control (ControlSignal (..), controlSocketPath, parseCont
 import           Hh200.Database (initDb, closeDb, insertRun, finishRun, getLatestRunningRun, RunRow (..), RREndTime (..), insertCapturedRequest, CapturedRequest (..))
 import           Hh200.Execution (CaptureCtx (..))
 import           Hh200.Inputs (RunInputs (..), FilePolicy (..), confinedPath, externalVars)
+import qualified Hh200.Http as Http
 import           Hh200.Scanner (analyze, diagnostics)
 import           Hh200.TokenBucketWorkerPool (courier, RunState (..))
 import           Hh200.Types (Script (..), Diagnostic (..), SrcSpan (..))
@@ -136,7 +137,7 @@ planOk nvu duration nCallItems = object
     wallClock = if duration <= 0 then "single-shot" else show duration ++ " seconds"
 
     rateReason :: String
-    rateReason = "resolved from the script header/environment (--debug-config), not yet available in the UI"
+    rateReason = "resolved from the script header/environment (hh200 analyze), not yet available in the UI"
 
     totalRequests :: Value
     totalRequests
@@ -224,6 +225,7 @@ dashboardRunInputs path = do
     pure RunInputs
         { riVars = externalVars environment []
         , riFiles = FilePolicy { fpBaseDir = takeDirectory path, fpRoot = Just root }
+        , riTls = Http.defaultTlsOptions
         }
 
 launchWorkers :: Connection -> Int64 -> RunInputs -> Script -> FilePath -> Int -> Int -> Int -> IO ()

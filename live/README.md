@@ -60,7 +60,7 @@ consumed by the backend today:
 
 - **Preview before fire.** Show a configuration's effective (resolved) values
   and foreseeable consequences before any action. Mirroring the CLI's
-  `--debug-config`, the Run screen states what will happen (in-flight ceiling,
+  `hh200 analyze`, the Run screen states what will happen (in-flight ceiling,
   rate cap, request estimates, duration) before the Run button is actionable.
 - **A lens on the CLI, not a replacement.** The `.hhs` script and CLI flags stay
   the source of truth; the UI previews and observes, it doesn't invent config it

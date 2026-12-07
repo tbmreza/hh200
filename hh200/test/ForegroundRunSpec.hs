@@ -27,6 +27,7 @@ import           Hh200.Inputs (FilePolicy (..), RunInputs (..))
 import           Hh200.Runner (ForegroundRun (..), runForeground)
 import           Hh200.Scanner (analyze)
 import           Hh200.Types (Snippet (..), snippet)
+import qualified Hh200.Http as Http
 
 spec :: TestTree
 spec = testGroup "CLI runs are recorded"
@@ -87,7 +88,7 @@ foreground port stopAfter nvu src = do
     failed <- runForeground onStart ForegroundRun
         { frName = "cli.hhs"
         , frScriptPath = "/scripts/cli.hhs"
-        , frInputs = RunInputs { riVars = HM.empty, riFiles = FilePolicy { fpBaseDir = ".", fpRoot = Nothing } }
+        , frInputs = RunInputs { riVars = HM.empty, riFiles = FilePolicy { fpBaseDir = ".", fpRoot = Nothing }, riTls = Http.defaultTlsOptions }
         , frScript = script
         , frNvu = nvu
         , frDuration = 0

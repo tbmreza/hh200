@@ -9,7 +9,8 @@
 -- @Debug.Trace@ calls around 'jsonSubset') cannot silently change verdicts.
 module ExecutionRunSpec (spec) where
 
-import           Control.Exception (SomeException, fromException, try)
+import           Data.List (isInfixOf, isPrefixOf)
+import           Control.Exception (SomeException, bracket, fromException, try)
 import           Data.Aeson (Value (..), decode, object, (.=))
 import qualified Data.Aeson.KeyMap as KeyMap
 import qualified Data.ByteString.Lazy.Char8 as L8
@@ -21,12 +22,19 @@ import           System.IO (hClose, hPutStr, hSetEncoding, openTempFile, utf8)
 import qualified Network.HTTP.Client as HC
 import           Network.HTTP.Types.Status (status418)
 import           Network.Wai.Handler.Warp (testWithApplication)
+import qualified Network.Wai.Handler.Warp as Warp
+import qualified Network.Wai.Handler.WarpTLS as WarpTLS
 import           Test.Tasty
 import           Test.Tasty.HUnit
 import qualified Web.Scotty as S
 
-import           Hh200.Execution (AssertionFailure (..), CourierCtx (..), runScriptM, runScriptMWith)
-import           Hh200.Inputs (FilePolicy (..), RunInputs (..), ScriptInputError (..), seedEnv)
+import           Hh200.Execution (AssertionFailure (..), CourierCtx (..), describeHttpException, runScriptM, runScriptMWith)
+import qualified Hh200.Http as Http
+import           Control.Concurrent (forkIO, killThread)
+import           Control.Monad (forever)
+import qualified Network.Socket as NS
+import qualified Network.Socket.ByteString as NBS
+import           Hh200.Inputs (FilePolicy (..), RunInputs (..), ScriptInputError (..), defaultFilePolicy, seedEnv)
 import           Hh200.Curl (curlToScript)
 import           Hh200.Types (CallItem (..), ResponseSpec (..), callItems, rpSquaresNothing, mtRhsDict)
 import           Network.HTTP.Types.Status (status200)
@@ -121,6 +129,92 @@ classifyWith run script = do
             | Just (_ :: HC.HttpException) <- fromException e -> HttpErr
             | otherwise -> Other (show e)
 
+-- | A server that answers every connection with a plain-HTTP response at
+-- once, without reading: what an @https://@ URL pointed at an HTTP port meets.
+plainHttpServer :: (Int -> IO a) -> IO a
+plainHttpServer k = bracket open NS.close $ \sock -> do
+    port <- fromIntegral <$> NS.socketPort sock
+    bracket (forkIO (forever (serve sock))) killThread $ \_ -> k port
+  where
+    open = do
+        sock <- NS.socket NS.AF_INET NS.Stream NS.defaultProtocol
+        NS.bind sock (NS.SockAddrInet 0 (NS.tupleToHostAddress (127, 0, 0, 1)))
+        NS.listen sock 8
+        pure sock
+    serve sock = do
+        (conn, _) <- NS.accept sock
+        NBS.sendAll conn "HTTP/1.1 400 Bad Request\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+        NS.close conn
+
+-- ---------------------------------------------------------------------------
+-- TLS: a local HTTPS server with test certificates (test/fixtures/tls).
+-- ---------------------------------------------------------------------------
+
+tlsFixture :: FilePath -> FilePath
+tlsFixture name = "test/fixtures/tls" </> name
+
+-- | Serve 'fixtureApp' over HTTPS on 127.0.0.1 with the named certificate
+-- (@server@ for localhost/127.0.0.1, @other@ for other.test).
+withTlsServer :: String -> (Int -> IO a) -> IO a
+withTlsServer cert k = do
+    app <- S.scottyApp fixtureApp
+    (port, sock) <- Warp.openFreePort
+    let tls = WarpTLS.tlsSettings (tlsFixture (cert ++ ".pem")) (tlsFixture (cert ++ ".key"))
+        -- Rejected handshakes are the point of some tests; keep the server quiet.
+        settings = Warp.setOnException (\_ _ -> pure ()) (Warp.setPort port Warp.defaultSettings)
+    bracket (forkIO (WarpTLS.runTLSSocket tls settings sock app)) (\t -> killThread t >> NS.close sock)
+        (\_ -> k port)
+
+-- | Run a one-request HTTPS script with these TLS options; the outcome, and
+-- the error message if the request failed.
+runTls :: Http.TlsOptions -> String -> String -> IO (Outcome, String)
+runTls opts cert src =
+    withTlsServer cert $ \port -> do
+        parsed <- analyze (Snippet (L8.pack (replace "PORT" (show port) src)))
+        script <- either (\e -> assertFailure e >> undefined) pure parsed
+        mgr <- Http.newManager opts
+        let ctx = CourierCtx { courierName = "t", courierCapture = Nothing
+                             , courierFiles = defaultFilePolicy, courierManager = mgr }
+        r <- try (runScriptMWith ctx script newEnv)
+        pure $ case r of
+            Right () -> (Ok, "")
+            Left e | Just (he :: HC.HttpException) <- fromException e -> (HttpErr, describeHttpException he)
+                   | otherwise -> (Other (show e), show e)
+
+tlsTests :: TestTree
+tlsTests = testGroup "tls"
+  [ testCase "a server whose CA isn't trusted is refused, and says why" $ do
+      (o, msg) <- runTls Http.defaultTlsOptions "server" getJson
+      assertEqual "outcome" HttpErr o
+      assertBool ("unknown CA, got: " ++ msg) ("certificate has unknown CA" `isInfixOf` msg)
+  , testCase "--cacert trusts the CA; the request succeeds" $ do
+      (o, msg) <- runTls trustCa "server" getJson
+      assertEqual ("outcome (" ++ msg ++ ")") Ok o
+  , testCase "--cacert works with the host name too" $ do
+      (o, msg) <- runTls trustCa "server" "GET https://localhost:PORT/json\nHTTP 200\n{\"a\": 1}\n"
+      assertEqual ("outcome (" ++ msg ++ ")") Ok o
+  , testCase "--cacert still checks the host name against the certificate" $ do
+      (o, msg) <- runTls trustCa "other" getJson
+      assertEqual "outcome" HttpErr o
+      assertBool ("a name mismatch, got: " ++ msg) ("NameMismatch" `isInfixOf` msg)
+  , testCase "--insecure accepts an untrusted certificate" $ do
+      (o, msg) <- runTls Http.defaultTlsOptions { Http.tlsInsecure = True } "other" getJson
+      assertEqual ("outcome (" ++ msg ++ ")") Ok o
+  , testCase "--insecure warns; the default doesn't" $ do
+      assertBool "warns" (not (null (Http.tlsWarnings Http.defaultTlsOptions { Http.tlsInsecure = True })))
+      assertEqual "quiet by default" [] (Http.tlsWarnings Http.defaultTlsOptions)
+  , testCase "a --cacert path without certificates is a readable error" $ do
+      missing <- Http.loadCaStore (tlsFixture "nope.pem")
+      notPem <- Http.loadCaStore (tlsFixture "README.md")
+      ok <- Http.loadCaStore (tlsFixture "ca.pem")
+      assertBool "missing file" (either ("nope.pem" `isInfixOf`) (const False) missing)
+      assertBool "not PEM" (either ("README.md" `isInfixOf`) (const False) notPem)
+      assertBool "ca.pem loads" (either (const False) (const True) ok)
+  ]
+  where
+    trustCa = Http.defaultTlsOptions { Http.tlsCaCerts = [tlsFixture "ca.pem"] }
+    getJson = "GET https://127.0.0.1:PORT/json\nHTTP 200\n{\"a\": 1}\n"
+
 -- | Like 'runOn', but loads the script from a UTF-8 file (the path the CLI
 -- takes), so non-ASCII text in the script survives.
 runFileOn :: String -> IO Outcome
@@ -212,9 +306,20 @@ spec = testGroup "Execution (end-to-end verdicts)"
       ]
   , phase1Tests
   , phase2Tests
+  , tlsTests
   , testGroup "transport"
       [ expect HttpErr "connection refused is an HTTP error, not an assertion failure"
           "GET http://127.0.0.1:1/json\nHTTP 200\n"
+      , testCase "https:// speaks TLS: against a plain-HTTP server it is a TLS error" $ do
+          plainHttpServer $ \port -> do
+              parsed <- analyze (Snippet (L8.pack ("GET https://127.0.0.1:" ++ show port ++ "/json\nHTTP 200\n")))
+              script <- either (\e -> assertFailure e >> undefined) pure parsed
+              r <- try (runScriptM script newEnv)
+              case r of
+                  Left (e :: HC.HttpException) ->
+                      assertBool ("a TLS failure, got: " ++ show e)
+                          ("TLS: " `isPrefixOf` describeHttpException e)
+                  Right () -> assertFailure "a plain-HTTP server answered an https:// request"
       ]
   ]
 
@@ -252,12 +357,13 @@ runWith inputs src = do
         case parsed of
             Left err -> assertFailure ("fixture script does not parse: " ++ err ++ "\n" ++ rendered)
                         >> pure (Other "unparsed")
-            Right script ->
-                let ctx = CourierCtx { courierName = "t", courierCapture = Nothing, courierFiles = riFiles inputs }
-                in classifyWith (\s -> runScriptMWith ctx s (seedEnv inputs)) script
+            Right script -> do
+                mgr <- Http.newManager (riTls inputs)
+                let ctx = CourierCtx { courierName = "t", courierCapture = Nothing, courierFiles = riFiles inputs, courierManager = mgr }
+                classifyWith (\s -> runScriptMWith ctx s (seedEnv inputs)) script
 
 inputsAt :: FilePath -> RunInputs
-inputsAt dir = RunInputs { riVars = HM.empty, riFiles = FilePolicy { fpBaseDir = dir, fpRoot = Nothing } }
+inputsAt dir = RunInputs { riVars = HM.empty, riFiles = FilePolicy { fpBaseDir = dir, fpRoot = Nothing }, riTls = Http.defaultTlsOptions }
 
 expectIn :: Outcome -> String -> (FilePath -> RunInputs) -> String -> TestTree
 expectIn want name mkInputs src = testCase name $ do
@@ -347,7 +453,8 @@ runCurlWith mkInputs snip expectBody = withFixtureDir $ \dir -> do
                         { rpStatuses = [status200], rpSquares = rpSquaresNothing
                         , rpResponseHeaders = mtRhsDict, rpBody = expectBody } }
                     script' = script { callItems = map expecting (callItems script) }
-                    ctx = CourierCtx { courierName = "t", courierCapture = Nothing, courierFiles = riFiles inputs }
+                mgr <- Http.newManager (riTls inputs)
+                let ctx = CourierCtx { courierName = "t", courierCapture = Nothing, courierFiles = riFiles inputs, courierManager = mgr }
                 classifyWith (\s -> runScriptMWith ctx s (seedEnv inputs)) script'
 
 phase2Tests :: TestTree

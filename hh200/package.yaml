@@ -65,6 +65,10 @@ library:
   - network
   - http-client
   - http-client-tls
+  - tls
+  - crypton-connection
+  - crypton-x509-store
+  - crypton-x509-system
   - bytestring
   - base64-bytestring
   - mtl
@@ -139,6 +143,8 @@ tests:
     - case-insensitive
     - bel-expr
     - http-client
+    - tls
+    - warp-tls
     - http-types
     - network
     - scotty
