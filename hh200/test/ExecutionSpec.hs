@@ -23,19 +23,10 @@ import qualified Data.Aeson.KeyMap as KeyMap
 import qualified BEL
 import           Hh200.Execution
 import           Hh200.Inputs (externalVars, parseVarArg)
-import           Hh200.Types (LexedUrl (..))
+import           Hh200.Types (LexedUrl (..), newEnv)
 import qualified Data.Text.Encoding as TE
 import           Hh200.Types (RhsDict (..), RequestSquare(..), RequestSquares(..), rqSquaresNothing, RequestSpec(..), CallItem(..), mkCallItem, present)
 
-
--- | Minimal BEL.Env for testing with only literal parts (no evaluation needed).
--- The dummy request/response are never accessed when rendering R parts.
-testEnv :: BEL.Env
-testEnv = BEL.Env
-  { BEL.storedResponse = undefined
-  , BEL.storedRequest = undefined
-  , BEL.bindings = HM.empty
-  }
 
 spec :: TestTree
 spec = testGroup "Execution"
@@ -84,7 +75,7 @@ tricky :: Text.Text
 tricky = "a \"q\" \\ caf\233 \10003"
 
 bodyEnv :: BEL.Env
-bodyEnv = testEnv
+bodyEnv = newEnv
   { BEL.bindings = HM.fromList
       [ ("S", Aeson.String tricky)
       , ("N", Aeson.Number 3)
@@ -209,8 +200,8 @@ phase0Tests = testGroup "phase 0"
 testRenderHeadersMap :: TestTree
 testRenderHeadersMap = testCase "renderHeadersMap: literal" $ do
     let input = HM.fromList [("Content-Type", [BEL.R "application/json"])]
-    r1 <- renderHeadersMap testEnv (RhsDict input)
-    r2 <- renderHeadersMap testEnv (RhsDict HM.empty)
+    r1 <- renderHeadersMap newEnv (RhsDict input)
+    r2 <- renderHeadersMap newEnv (RhsDict HM.empty)
 
     case HM.lookup (CI.mk "content-type") r1 of
         Just (Aeson.String v) -> do
@@ -222,7 +213,7 @@ testRenderHeadersMap = testCase "renderHeadersMap: literal" $ do
 testRenderHeadersMapStitch :: TestTree
 testRenderHeadersMapStitch = testCase "renderHeadersMap: list of literals" $ do
     let input = HM.fromList [("Content-Type", [BEL.R "application", BEL.R "/", BEL.R "json"])]
-    r1 <- renderHeadersMap testEnv (RhsDict input)
+    r1 <- renderHeadersMap newEnv (RhsDict input)
     case HM.lookup (CI.mk "content-type") r1 of
         Just (Aeson.String v) -> do
             assertEqual "correct value" "application/json" v
@@ -235,7 +226,7 @@ testRenderHeadersMapMultiPart = testCase "renderHeadersMap: multiple headers" $ 
             [ ("Accept", [BEL.R "text/html"])
             , ("X-Custom", [BEL.R "value123"])
             ]
-    result <- renderHeadersMap testEnv (RhsDict input)
+    result <- renderHeadersMap newEnv (RhsDict input)
     assertEqual "two entries" 2 (HM.size result)
     case HM.lookup (CI.mk "accept") result of
         Nothing -> assertFailure "Accept key missing"
@@ -316,13 +307,13 @@ testJsonSubsetInvalidBoth = testCase "jsonSubset: invalid JSON on both sides" $ 
 
 testRenderRequestQueryEmpty :: TestTree
 testRenderRequestQueryEmpty = testCase "renderRequestQuery: empty input" $ do
-    result <- renderRequestQuery testEnv Nothing
+    result <- renderRequestQuery newEnv Nothing
     assertEqual "empty query" "" result
 
 testRenderRequestQuerySingle :: TestTree
 testRenderRequestQuerySingle = testCase "renderRequestQuery: single param" $ do
     let input = RhsDict $ HM.fromList [("key", [BEL.R "value"])]
-    result <- renderRequestQuery testEnv (Just (RequestSquareQuery input))
+    result <- renderRequestQuery newEnv (Just (RequestSquareQuery input))
     assertEqual "single param" "key=value" result
 
 testRenderRequestQueryMultiple :: TestTree
@@ -331,19 +322,19 @@ testRenderRequestQueryMultiple = testCase "renderRequestQuery: multiple params" 
             [ ("a", [BEL.R "1"])
             , ("b", [BEL.R "2"])
             ]
-    result <- renderRequestQuery testEnv (Just (RequestSquareQuery input))
+    result <- renderRequestQuery newEnv (Just (RequestSquareQuery input))
     assertBool "contains both params" (("a=1" `isInfixOf` result) && ("b=2" `isInfixOf` result))
     assertBool "has ampersand" ('&' `elem` result)
 
 testRenderRequestFormEmpty :: TestTree
 testRenderRequestFormEmpty = testCase "renderRequestForm: empty input" $ do
-    result <- renderRequestForm testEnv Nothing
+    result <- renderRequestForm newEnv Nothing
     assertEqual "empty form" "" result
 
 testRenderRequestFormSingle :: TestTree
 testRenderRequestFormSingle = testCase "renderRequestForm: single field" $ do
     let input = RhsDict $ HM.fromList [("username", [BEL.R "alice"])]
-    result <- renderRequestForm testEnv (Just (RequestSquareForm input))
+    result <- renderRequestForm newEnv (Just (RequestSquareForm input))
     assertEqual "single field" "username=alice" result
 
 testRenderRequestFormMultiple :: TestTree
@@ -352,19 +343,19 @@ testRenderRequestFormMultiple = testCase "renderRequestForm: multiple fields" $ 
             [ ("name", [BEL.R "John"])
             , ("age", [BEL.R "30"])
             ]
-    result <- renderRequestForm testEnv (Just (RequestSquareForm input))
+    result <- renderRequestForm newEnv (Just (RequestSquareForm input))
     assertBool "contains both fields" (("name=John" `isInfixOf` result) && ("age=30" `isInfixOf` result))
     assertBool "has ampersand" ('&' `elem` result)
 
 testRenderRequestCookiesEmpty :: TestTree
 testRenderRequestCookiesEmpty = testCase "renderRequestCookies: empty input" $ do
-    result <- renderRequestCookies testEnv Nothing
+    result <- renderRequestCookies newEnv Nothing
     assertEqual "empty cookies" [] result
 
 testRenderRequestCookiesSingle :: TestTree
 testRenderRequestCookiesSingle = testCase "renderRequestCookies: single cookie" $ do
     let input = RhsDict $ HM.fromList [("session", [BEL.R "abc123"])]
-    result <- renderRequestCookies testEnv (Just (RequestSquareCookies input))
+    result <- renderRequestCookies newEnv (Just (RequestSquareCookies input))
     assertBool "has cookie header" (case result of [("Cookie", v)] -> "session=abc123" `isInfixOf` BS.unpack v; _ -> False)
 
 testRenderRequestCookiesMultiple :: TestTree
@@ -373,20 +364,20 @@ testRenderRequestCookiesMultiple = testCase "renderRequestCookies: multiple cook
             [ ("sid", [BEL.R "xyz"])
             , ("uid", [BEL.R "42"])
             ]
-    result <- renderRequestCookies testEnv (Just (RequestSquareCookies input))
+    result <- renderRequestCookies newEnv (Just (RequestSquareCookies input))
     assertBool "has cookie header" (case result of [("Cookie", v)] -> ("sid=xyz" `isInfixOf` BS.unpack v) && ("uid=42" `isInfixOf` BS.unpack v); _ -> False)
 
 -- (auto) begins
 testRenderRequestQueryEncoded :: TestTree
 testRenderRequestQueryEncoded = testCase "renderRequestQuery: percent-encodes keys and values" $ do
     let input = RhsDict $ HM.fromList [("q", [BEL.R "John Doe & =x"])]
-    result <- renderRequestQuery testEnv (Just (RequestSquareQuery input))
+    result <- renderRequestQuery newEnv (Just (RequestSquareQuery input))
     assertEqual "query encoded" "q=John%20Doe%20%26%20%3Dx" result
 
 testRenderRequestFormEncoded :: TestTree
 testRenderRequestFormEncoded = testCase "renderRequestForm: percent-encodes keys and values" $ do
     let input = RhsDict $ HM.fromList [("name", [BEL.R "a/b c"])]
-    result <- renderRequestForm testEnv (Just (RequestSquareForm input))
+    result <- renderRequestForm newEnv (Just (RequestSquareForm input))
     assertEqual "form encoded" "name=a%2Fb%20c" result
 
 testBodyPartToPartText :: TestTree
@@ -403,7 +394,7 @@ testBuildRequestCookiesWired = testCase "buildRequest: cookies square adds Cooki
     let ck = RhsDict $ HM.fromList [("session", [BEL.R "abc123"])]
         rs = (ciRequestSpec mkCallItem) { rqSquares = rqSquaresNothing { sqCookies = Just (RequestSquareCookies ck) } }
         ci = mkCallItem { ciRequestSpec = rs }
-    req <- buildRequest Nothing testEnv ci
+    req <- buildRequest Nothing newEnv ci
     let hs = HC.requestHeaders req
         cookieVal = lookup (CI.mk "Cookie") hs
     assertEqual "Cookie header present" (Just "session=abc123") (BS.unpack <$> cookieVal)
@@ -495,7 +486,7 @@ phase1Tests = testGroup "phase 1"
                 , rqSquares = rqSquaresNothing { sqQuery = Just (RequestSquareQuery q) }
                 , rqBody = "{\"a\": \"{{BODY}}\", \"b\": {{true}}, \"c\": \"{{jsonpath \\\"$.x\\\"}}\", \"d\": \"{{BOUND}}\"}"
                 }
-          env = testEnv { BEL.bindings = HM.fromList [("BOUND", Aeson.String "x")] }
+          env = newEnv { BEL.bindings = HM.fromList [("BOUND", Aeson.String "x")] }
       assertEqual "unbound" ["BODY", "PATH", "Q", "TOKEN"] (sortTexts (unboundNames env mkCallItem { ciRequestSpec = rs }))
   ]
   where

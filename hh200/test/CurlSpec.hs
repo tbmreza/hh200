@@ -33,7 +33,7 @@ import qualified Data.ByteString.Lazy.Char8 as L8
 
 import qualified Network.HTTP.Client as HC
 
-import           Hh200.Scanner (analyze)
+import           Hh200.Scanner (analyze, replaceStr)
 import           Hh200.Types
 import           Hh200.Execution (AssertionFailure (..), runScriptM)
 
@@ -192,21 +192,13 @@ loadExample port examplesDir n = do
                             ++ "; run scripts/sync-curl-tests.sh")
         else do
             source <- readFile path
-            let rewritten = replaceAll "127.0.0.1:18081"
+            let rewritten = replaceStr "127.0.0.1:18081"
                                        ("127.0.0.1:" ++ show port)
                                        source
             analyzed <- analyze (snippet rewritten)
             case analyzed of
                 Left err -> assertFailure ("invalid generated example " ++ path ++ ": " ++ err)
                 Right script -> pure script
-
-replaceAll :: String -> String -> String -> String
-replaceAll from to = go
-  where
-    go [] = []
-    go s@(c:cs)
-      | from `isPrefixOf` s = to ++ go (drop (length from) s)
-      | otherwise = c : go cs
 
 runAndClassify :: Script -> IO Outcome
 runAndClassify script = do

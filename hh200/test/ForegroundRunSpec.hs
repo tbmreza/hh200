@@ -9,7 +9,6 @@ import           Control.Concurrent (forkIO, threadDelay)
 import           Control.Exception (finally)
 import           Control.Monad (forM_, void)
 import qualified Data.ByteString.Lazy.Char8 as L8
-import qualified Data.HashMap.Strict as HM
 import           Data.List (sort)
 import qualified Data.Text as T
 import           GHC.Clock (getMonotonicTime)
@@ -23,11 +22,10 @@ import qualified Web.Scotty as S
 
 import           DashboardSpec (withTestDb)
 import           Hh200.Database
-import           Hh200.Inputs (FilePolicy (..), RunInputs (..))
+import           Hh200.Inputs (defaultRunInputs)
 import           Hh200.Runner (ForegroundRun (..), runForeground)
-import           Hh200.Scanner (analyze)
+import           Hh200.Scanner (analyze, replaceStr)
 import           Hh200.Types (Snippet (..), snippet)
-import qualified Hh200.Http as Http
 
 spec :: TestTree
 spec = testGroup "CLI runs are recorded"
@@ -81,14 +79,14 @@ spec = testGroup "CLI runs are recorded"
 -- run that many microseconds after it starts; 'Nothing' lets it end on its own.
 foreground :: Int -> Maybe Int -> Int -> String -> IO (Bool, RunRow, [RequestDetail])
 foreground port stopAfter nvu src = do
-    parsed <- analyze (snippet (replacePort src))
+    parsed <- analyze (snippet (replaceStr "PORT" (show port) src))
     script <- either (\e -> assertFailure ("fixture does not parse: " ++ e) >> fail "unparsed") pure parsed
     let onStart stop = forM_ stopAfter $ \micros ->
             void $ forkIO (threadDelay micros >> stop)
     failed <- runForeground onStart ForegroundRun
         { frName = "cli.hhs"
         , frScriptPath = "/scripts/cli.hhs"
-        , frInputs = RunInputs { riVars = HM.empty, riFiles = FilePolicy { fpBaseDir = ".", fpRoot = Nothing }, riTls = Http.defaultTlsOptions }
+        , frInputs = defaultRunInputs
         , frScript = script
         , frNvu = nvu
         , frDuration = 0
@@ -101,8 +99,6 @@ foreground port stopAfter nvu src = do
     reqs <- either (\e -> assertFailure (T.unpack e) >> fail "requests") pure =<< listRequestsByRun conn (runId run)
     closeDb conn
     pure (failed, run, reqs)
-  where
-    replacePort s = T.unpack (T.replace "PORT" (T.pack (show port)) (T.pack s))
 
 assertEnded :: RunRow -> Assertion
 assertEnded run = case runEndedAt run of

@@ -41,6 +41,7 @@ import           DashboardSpec (withScript, withTestDb)
 import           Hh200.Cli (Args (duration, source), go, mkArgs)
 import           Hh200.McpServer (runMcp, supportedProtocolVersions)
 import           Hh200.Runner (RunRequest (..), startRun)
+import qualified Hh200.Database as Db
 
 spec :: TestTree
 spec = testGroup "McpProtocol"
@@ -422,10 +423,7 @@ runStatus :: Int64 -> IO (Maybe Text)
 runStatus rid = do
     r <- try $ bracket openDb Sqlite.close $ \conn -> do
         Sqlite.execute_ conn "PRAGMA busy_timeout = 2000"
-        rows <- Sqlite.query conn "SELECT status FROM runs WHERE id = ?" (Sqlite.Only rid)
-        pure $ case rows of
-            [Sqlite.Only s] -> Just s
-            _ -> Nothing
+        either (const Nothing) (Just . Db.runStatus) <$> Db.getRunById conn rid
     pure $ either (\(_ :: Sqlite.SQLError) -> Nothing) id r
   where
     openDb = do

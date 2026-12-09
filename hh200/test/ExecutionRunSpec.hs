@@ -34,7 +34,7 @@ import           Control.Concurrent (forkIO, killThread)
 import           Control.Monad (forever)
 import qualified Network.Socket as NS
 import qualified Network.Socket.ByteString as NBS
-import           Hh200.Inputs (FilePolicy (..), RunInputs (..), ScriptInputError (..), defaultFilePolicy, seedEnv)
+import           Hh200.Inputs (FilePolicy (..), RunInputs (..), ScriptInputError (..), defaultFilePolicy, defaultRunInputs, seedEnv)
 import           Hh200.Curl (curlToScript)
 import           Hh200.Types (CallItem (..), ResponseSpec (..), callItems, rpSquaresNothing, mtRhsDict)
 import           Network.HTTP.Types.Status (status200)
@@ -44,7 +44,7 @@ import qualified Data.ByteString.Base64 as B64
 import qualified Data.HashMap.Strict as HM
 import           System.Directory (createDirectoryIfMissing, removeDirectoryRecursive)
 import           System.FilePath ((</>))
-import           Hh200.Scanner (analyze)
+import           Hh200.Scanner (analyze, replaceStr)
 import qualified Data.Text as Text
 import           Hh200.Types (Script, Snippet (..), snippet, newEnv)
 
@@ -107,7 +107,7 @@ runOn :: String -> IO Outcome
 runOn src = do
     app <- S.scottyApp fixtureApp
     testWithApplication (pure app) $ \port -> do
-        let rendered = replace "PORT" (show port) src
+        let rendered = replaceStr "PORT" (show port) src
         parsed <- analyze (snippet rendered)
         case parsed of
             Left err -> assertFailure ("fixture script does not parse: " ++ err ++ "\n" ++ rendered)
@@ -170,7 +170,7 @@ withTlsServer cert k = do
 runTls :: Http.TlsOptions -> String -> String -> IO (Outcome, String)
 runTls opts cert src =
     withTlsServer cert $ \port -> do
-        parsed <- analyze (Snippet (L8.pack (replace "PORT" (show port) src)))
+        parsed <- analyze (Snippet (L8.pack (replaceStr "PORT" (show port) src)))
         script <- either (\e -> assertFailure e >> undefined) pure parsed
         mgr <- Http.newManager opts
         let ctx = CourierCtx { courierName = "t", courierCapture = Nothing
@@ -224,21 +224,13 @@ runFileOn src = do
         tmp <- getTemporaryDirectory
         (path, h) <- openTempFile tmp "exec-run.hhs"
         hSetEncoding h utf8
-        hPutStr h (replace "PORT" (show port) src)
+        hPutStr h (replaceStr "PORT" (show port) src)
         hClose h
         parsed <- analyze path
         removeFile path
         case parsed of
             Left err -> assertFailure ("fixture script does not parse: " ++ err) >> pure (Other "unparsed")
             Right script -> classify script
-
-replace :: String -> String -> String -> String
-replace from to = go
-  where
-    go [] = []
-    go s@(c:cs)
-      | take (length from) s == from = to ++ go (drop (length from) s)
-      | otherwise = c : go cs
 
 expect :: Outcome -> String -> String -> TestTree
 expect want name src = testCase name $ do
@@ -352,7 +344,7 @@ runWith :: RunInputs -> String -> IO Outcome
 runWith inputs src = do
     app <- S.scottyApp fixtureApp
     testWithApplication (pure app) $ \port -> do
-        let rendered = replace "PORT" (show port) src
+        let rendered = replaceStr "PORT" (show port) src
         parsed <- analyze (snippet rendered)
         case parsed of
             Left err -> assertFailure ("fixture script does not parse: " ++ err ++ "\n" ++ rendered)
@@ -363,7 +355,7 @@ runWith inputs src = do
                 classifyWith (\s -> runScriptMWith ctx s (seedEnv inputs)) script
 
 inputsAt :: FilePath -> RunInputs
-inputsAt dir = RunInputs { riVars = HM.empty, riFiles = FilePolicy { fpBaseDir = dir, fpRoot = Nothing }, riTls = Http.defaultTlsOptions }
+inputsAt dir = defaultRunInputs { riFiles = defaultFilePolicy { fpBaseDir = dir } }
 
 expectIn :: Outcome -> String -> (FilePath -> RunInputs) -> String -> TestTree
 expectIn want name mkInputs src = testCase name $ do
@@ -460,7 +452,7 @@ runCurlWith :: (FilePath -> RunInputs) -> String -> String -> IO Outcome
 runCurlWith mkInputs snip expectBody = withFixtureDir $ \dir -> do
     app <- S.scottyApp fixtureApp
     testWithApplication (pure app) $ \port ->
-        case curlToScript (replace "PORT" (show port) snip) of
+        case curlToScript (replaceStr "PORT" (show port) snip) of
             Left d -> assertFailure ("snippet refused: " ++ show d) >> pure (Other "refused")
             Right (script, _) -> do
                 let inputs = mkInputs dir
