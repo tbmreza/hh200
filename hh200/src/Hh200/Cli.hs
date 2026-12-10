@@ -18,7 +18,7 @@ import           Options.Applicative
 import           Control.Monad (forM_, void, when)
 import           System.Posix.Signals (installHandler, sigINT, Handler(CatchOnce))
 import           System.Exit (exitWith, ExitCode(ExitFailure))
-import           System.IO (hPutStrLn, stderr, stdout)
+import           System.IO (BufferMode (..), hPutStrLn, hSetBuffering, stderr, stdout)
 import qualified System.IO (hFlush)
 import           System.Directory (getCurrentDirectory, doesFileExist)
 import           System.Environment (getEnvironment)
@@ -85,7 +85,11 @@ data AnalyzeOptions = AnalyzeOptions
 
 
 cli :: IO ()
-cli = go =<< execParser inst
+cli = do
+    -- Unbuffered (the default), stderr writes a character at a time, which
+    -- is slow when thousands of VUs report errors (see 'reportError').
+    hSetBuffering stderr LineBuffering
+    go =<< execParser inst
 
 inst :: ParserInfo Args
 inst = info (helper <*> (subcommands <|> mainCommand))

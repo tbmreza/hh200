@@ -35,7 +35,7 @@ import qualified Network.Socket as N
 import qualified Network.Wai as Wai
 import qualified Network.Wai.Handler.Warp as Warp
 import           Options.Applicative
-import           System.Directory (doesFileExist, findExecutable)
+import           System.Directory (createDirectoryIfMissing, doesFileExist, findExecutable)
 import           System.Environment (getEnvironment)
 import           System.Exit (ExitCode (..), exitFailure)
 import           System.FilePath ((</>))
@@ -50,6 +50,7 @@ data Opts = Opts
     { optBin      :: FilePath
     , optNvus     :: [Int]
     , optDuration :: Int
+    , optKeep     :: Maybe FilePath
     }
 
 opts :: ParserInfo Opts
@@ -62,6 +63,8 @@ opts = info (helper <*> parser) (fullDesc <> progDesc "Benchmark concurrent conn
                 <> help "Virtual users per run. Include 1 to get per-VU costs.")
         <*> option auto (long "duration" <> metavar "SECS" <> value 20 <> showDefault
                 <> help "Length of each run")
+        <*> optional (strOption (long "keep" <> metavar "DIR"
+                <> help "Keep each run's script, stdout, stderr, RTS stats and database in DIR"))
     nvuList s = maybe (Left "expected a comma-separated list of positive numbers") Right
         (mapM (\w -> readMaybe w >>= \n -> if n > 0 then Just n else Nothing) (splitOn ',' s))
 
@@ -78,7 +81,9 @@ main = do
     raiseFdLimit
     printEnvironment
     let nvus = sortOn id (nub (optNvus o))
-    results <- withSystemTempDirectory "hh200-bench" $ \dir ->
+    let inDir act = maybe (withSystemTempDirectory "hh200-bench" act)
+                          (\d -> createDirectoryIfMissing True d >> act d) (optKeep o)
+    results <- inDir $ \dir ->
         forM nvus $ \n -> do
             hPutStrLn stderr (printf "nvu = %d ..." n)
             runOne bin dir (optDuration o) n

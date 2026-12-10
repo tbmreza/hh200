@@ -6,16 +6,18 @@
 module ForegroundRunSpec (spec) where
 
 import           Control.Concurrent (forkIO, threadDelay)
-import           Control.Exception (finally)
+import           Control.Exception (bracket, finally)
 import           Control.Monad (forM_, void)
 import qualified Data.ByteString.Lazy.Char8 as L8
-import           Data.List (sort)
+import           Data.List (isPrefixOf, isSuffixOf, sort)
 import qualified Data.Text as T
 import           GHC.Clock (getMonotonicTime)
 import           Network.Wai.Handler.Warp (testWithApplication)
 import           System.Directory (getTemporaryDirectory, removeFile)
 import           System.Environment (setEnv, unsetEnv)
-import           System.IO (hClose, openTempFile)
+import           GHC.IO.Handle (hDuplicate, hDuplicateTo)
+import           System.IO (BufferMode (..), IOMode (..), hClose, hFlush, hSetBuffering, openTempFile, stderr, withFile)
+import qualified Network.Socket as N
 import           Test.Tasty
 import           Test.Tasty.HUnit
 import qualified Web.Scotty as S
@@ -62,6 +64,23 @@ spec = testGroup "CLI runs are recorded"
             assertEqual "concurrency" 2 (runConcurrency run)
             assertEqual "worker ids" [Just 0, Just 1] (sort (map (requestWorkerId . detailRow) reqs))
 
+    , testCase "many VUs failing at once: the run fails, and each error is one whole line" $
+        -- Before: VUs wrote to stderr a character at a time, so their errors
+        -- interleaved, and a VU still printing when a timed run ended wasn't
+        -- counted as failed: the run exited 0 as "cancelled".
+        withRun $ \_ -> do
+            port <- refusedPort
+            let nvu = 1000
+                expected l = ("error: GET http://127.0.0.1:" ++ show port ++ "/: connection failed:") `isPrefixOf` l
+                             && "(Connection refused)" `isSuffixOf` l
+            (failed, run, _, err) <- withStderrCaptured $
+                foregroundFor 1 port Nothing nvu "GET http://127.0.0.1:PORT/\nHTTP 200\n"
+            assertBool "a VU failed" failed
+            assertEqual "status" "failed" (runStatus run)
+            let errs = filter ("error:" `isPrefixOf`) (lines err)
+            assertEqual ("whole error lines (first few: " ++ show (take 3 errs) ++ ")")
+                nvu (length (filter expected errs))
+
     , testCase "stopping with a request still in flight is cancelled, without waiting for it" $
         withRun $ \port -> do
             t0 <- getMonotonicTime
@@ -78,7 +97,11 @@ spec = testGroup "CLI runs are recorded"
 -- (only) run and its requests back from the database. @stopAfter@ stops the
 -- run that many microseconds after it starts; 'Nothing' lets it end on its own.
 foreground :: Int -> Maybe Int -> Int -> String -> IO (Bool, RunRow, [RequestDetail])
-foreground port stopAfter nvu src = do
+foreground = foregroundFor 0
+
+-- | 'foreground' with a @--duration@ in seconds; 0 runs the script once per VU.
+foregroundFor :: Int -> Int -> Maybe Int -> Int -> String -> IO (Bool, RunRow, [RequestDetail])
+foregroundFor duration port stopAfter nvu src = do
     parsed <- analyze (snippet (replaceStr "PORT" (show port) src))
     script <- either (\e -> assertFailure ("fixture does not parse: " ++ e) >> fail "unparsed") pure parsed
     let onStart stop = forM_ stopAfter $ \micros ->
@@ -89,7 +112,7 @@ foreground port stopAfter nvu src = do
         , frInputs = defaultRunInputs
         , frScript = script
         , frNvu = nvu
-        , frDuration = 0
+        , frDuration = duration
         }
     conn <- initDb
     runs <- listRuns conn
@@ -114,6 +137,29 @@ withRun act = withTestDb False $ withSocket $ testWithApplication (S.scottyApp a
         S.get "/slow" $ do
             S.liftIO (threadDelay 10000000)
             S.text "late"
+
+-- | A loopback port nothing listens on, so connecting is refused at once.
+refusedPort :: IO Int
+refusedPort = bracket (N.socket N.AF_INET N.Stream N.defaultProtocol) N.close $ \sock -> do
+    N.bind sock (N.SockAddrInet 0 (N.tupleToHostAddress (127, 0, 0, 1)))
+    fromIntegral <$> N.socketPort sock
+
+-- | Run with stderr sent to a file; return the result and what was written.
+-- Safe because the suite runs one test at a time.
+withStderrCaptured :: IO (a, b, c) -> IO (a, b, c, String)
+withStderrCaptured act = do
+    tmp <- getTemporaryDirectory
+    (fp, h) <- openTempFile tmp "hh200-stderr"
+    hClose h
+    r <- withFile fp WriteMode $ \fh -> bracket (hDuplicate stderr) hClose $ \saved -> do
+        hDuplicateTo fh stderr
+        -- As in the binary: the duplicate would take the file's block buffering.
+        hSetBuffering stderr NoBuffering
+        act `finally` (hFlush stderr >> hDuplicateTo saved stderr)
+    err <- readFile fp
+    length err `seq` removeFile fp
+    let (a, b, c) = r
+    pure (a, b, c, err)
 
 withSocket :: IO a -> IO a
 withSocket act = do

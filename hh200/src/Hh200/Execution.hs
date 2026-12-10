@@ -33,10 +33,13 @@ module Hh200.Execution
   , renderKeepingType
   , unboundNames
   , describeHttpException
+  , reportError
   ) where
 
 -- import           System.IO (hPutStrLn, stderr, stdout, hClose, openFile, IOMode(..))
-import           System.IO (hPutStrLn, stderr, hClose, openFile, IOMode(..))
+import           System.IO (hPutStr, hFlush, stderr, hClose, openFile, IOMode(..))
+import           System.IO.Unsafe (unsafePerformIO)
+import           Control.Concurrent.MVar (MVar, newMVar, withMVar)
 import           System.Environment (lookupEnv)
 import           Debug.Trace (traceM)
 
@@ -499,7 +502,7 @@ courseFrom mcc x = do
         prepared <- liftIO $ prepareCallItem (rcFiles ctx) envBefore ci
         env <- case prepared of
             Left msg -> liftIO $ do
-                hPutStrLn stderr ("error: " ++ callItemLabel ci ++ ": " ++ msg)
+                reportError ("error: " ++ callItemLabel ci ++ ": " ++ msg)
                 throwIO (ScriptInputError msg)
             Right e -> put e >> pure e
         reqOrThrow <- liftIO $ buildRequest mcc env ci
@@ -518,8 +521,8 @@ courseFrom mcc x = do
                 -- https://hackage-content.haskell.org/package/http-client-0.7.19/docs/src/Network.HTTP.Client.Types.html#HttpException
 
                 lift $ Tf.tell [HttpError (show e)]
-                liftIO $ hPutStrLn stderr ("error: " ++ callItemLabel ci ++ ": " ++ describeHttpException e)
-                liftIO $ hPutStrLn stderr (present ci)
+                liftIO $ reportError ("error: " ++ callItemLabel ci ++ ": " ++ describeHttpException e
+                                      ++ "\n" ++ present ci)
                 liftIO $ throwIO e
             Right gotResp -> do
                 liftIO $ whenDebug ("response: status=" ++ show (statusCode (Http.getStatus gotResp))
@@ -534,7 +537,7 @@ courseFrom mcc x = do
 
                 ok <- liftIO (userAssertions env' ci)
                 if not ok then do
-                    liftIO $ hPutStrLn stderr (present ci)
+                    liftIO $ reportError (present ci)
                     liftIO (throwIO (AssertionFailure (ciName ci)))
                 else
                     go ctx rest
@@ -723,7 +726,20 @@ callItemLabel ci
     urlPart (BEL.L t) = "{{" ++ Text.unpack t ++ "}}"
 
 failWith :: String -> IO Bool
-failWith msg = hPutStrLn stderr msg >> pure False
+failWith msg = reportError msg >> pure False
+
+-- | Write a message and a newline to stderr in one piece. Every VU reports
+-- from its own thread: without the lock, messages written at once interleave
+-- (character by character on an unbuffered stderr), and the VUs queue on the
+-- handle long enough that a timed run can end before they report failing.
+-- The CLI line-buffers stderr so a message costs a write per line, not per
+-- character.
+reportError :: String -> IO ()
+reportError msg = withMVar stderrLock $ \() -> hPutStr stderr (msg ++ "\n") >> hFlush stderr
+
+stderrLock :: MVar ()
+stderrLock = unsafePerformIO (newMVar ())
+{-# NOINLINE stderrLock #-}
 
 -- | One line saying why a request got no response (connection refused,
 -- timeout, bad URL, ...), for the user rather than for a debugger.
