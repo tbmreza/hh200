@@ -58,10 +58,7 @@ import           Data.Text (Text)
 import qualified Data.Text as Text
 import qualified Data.Text.Encoding as TE
 
-import qualified Network.HTTP.Client as HC
-import           Network.HTTP.Client (Response(..))
 import           Network.HTTP.Types.Status
-import           Network.URI (parseURI, uriScheme)
 
 import qualified BEL
 

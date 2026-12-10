@@ -19,7 +19,6 @@ module Hh200.TokenBucketWorkerPool
   ) where
 
 
-import qualified Data.HashMap.Strict as HM
 import           Control.Concurrent
 import           Control.Concurrent.Async (async, cancel, Async)
 import           Control.Concurrent.STM (TVar, STM, atomically, newTVar, readTVar, writeTVar, check, modifyTVar', retry)
@@ -35,13 +34,13 @@ import qualified Hh200.Http as Http
 data RunState = Running | Paused | Stopped
     deriving (Eq)
 
--- Terminates after first iteration on duration=0
--- courier :: CourierCtx -> Script -> (TVar RunState, Int) -> MVar () -> IO ()
--- done :: MVar Bool  -- True if the Script failed its assertions
-courier :: Maybe CaptureCtx -> RunInputs -> Script -> (TVar RunState, Int) -> MVar Bool -> IO ()
-courier    mCapture          inputs       script    (cue, dur)              done = do
-    -- (auto)
-    r <- try (Http.newManager (riTls inputs) >>= loop) :: IO (Either SomeException ())
+-- | One virtual user: runs the script until @cue@ says stop, or once when the
+-- duration is 0. @newMgr@ makes its manager (see 'Http.managerFactory'; share
+-- one factory across a run's couriers). Puts 'True' in @done@ if the script
+-- failed.
+courier :: Maybe CaptureCtx -> IO Http.Manager -> RunInputs -> Script -> (TVar RunState, Int) -> MVar Bool -> IO ()
+courier    mCapture          newMgr             inputs       script    (cue, dur)              done = do
+    r <- try (newMgr >>= loop) :: IO (Either SomeException ())
     putMVar done $ case r of
         Left _  -> True
         Right _ -> False

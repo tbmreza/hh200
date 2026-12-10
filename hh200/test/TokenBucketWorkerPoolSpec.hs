@@ -7,6 +7,7 @@ import           Test.Tasty
 import           Test.Tasty.HUnit
 
 import           Hh200.TokenBucketWorkerPool
+import qualified Hh200.Http as Http
 import           Hh200.Inputs (defaultRunInputs)
 import           Hh200.Types (mkScript)
 
@@ -59,7 +60,7 @@ testCourierOneShotCompletes :: TestTree
 testCourierOneShotCompletes = testCase "courier runs one iteration when duration is zero" $ do
     state <- newTVarIO Running
     done <- newEmptyMVar
-    _ <- forkIO (courier Nothing defaultRunInputs (mkScript []) (state, 0) done)
+    _ <- forkIO (courier Nothing (Http.newManager Http.defaultTlsOptions) defaultRunInputs (mkScript []) (state, 0) done)
     result <- timeout 1000000 (takeMVar done)
     assertEqual "one-shot courier succeeds" (Just False) result
 
@@ -67,7 +68,7 @@ testCourierWaitsWhilePaused :: TestTree
 testCourierWaitsWhilePaused = testCase "courier waits while paused and resumes" $ do
     state <- newTVarIO Paused
     done <- newEmptyMVar
-    _ <- forkIO (courier Nothing defaultRunInputs (mkScript []) (state, 0) done)
+    _ <- forkIO (courier Nothing (Http.newManager Http.defaultTlsOptions) defaultRunInputs (mkScript []) (state, 0) done)
     threadDelay 100000
     assertBool "courier remains paused" =<< isEmptyMVar done
     atomically (writeTVar state Running)
@@ -78,7 +79,7 @@ testCourierStopsBeforeRunning :: TestTree
 testCourierStopsBeforeRunning = testCase "courier does not run after stop" $ do
     state <- newTVarIO Stopped
     done <- newEmptyMVar
-    _ <- forkIO (courier Nothing defaultRunInputs (mkScript []) (state, 0) done)
+    _ <- forkIO (courier Nothing (Http.newManager Http.defaultTlsOptions) defaultRunInputs (mkScript []) (state, 0) done)
     result <- timeout 1000000 (takeMVar done)
     assertEqual "stopped courier reports no failure" (Just False) result
 
@@ -86,7 +87,7 @@ testCourierLoopStopsOnSignal :: TestTree
 testCourierLoopStopsOnSignal = testCase "looping courier exits when stopped" $ do
     state <- newTVarIO Running
     done <- newEmptyMVar
-    _ <- forkIO (courier Nothing defaultRunInputs (mkScript []) (state, 1) done)
+    _ <- forkIO (courier Nothing (Http.newManager Http.defaultTlsOptions) defaultRunInputs (mkScript []) (state, 1) done)
     threadDelay 100000
     atomically (writeTVar state Stopped)
     result <- timeout 1000000 (takeMVar done)

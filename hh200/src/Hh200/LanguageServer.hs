@@ -12,12 +12,10 @@ import           Hh200.Types (SrcSpan(..), snippet)
 import qualified Hh200.Types as Hh
 
 import           Language.LSP.Server
-import           Language.LSP.VFS (virtualFileText, VirtualFile)
+import           Language.LSP.VFS (virtualFileText)
 import           Language.LSP.Protocol.Message
 import           Language.LSP.Protocol.Types
-  ( InitializeResult(..)
-  , ServerCapabilities
-  , ServerInfo(..)
+  ( ServerInfo(..)
   , Uri(..)
   , PublishDiagnosticsParams(..)
   , Diagnostic(..)
@@ -30,7 +28,6 @@ import           Language.LSP.Protocol.Types
   , TextDocumentItem(..)
   , VersionedTextDocumentIdentifier(..)
   , TextDocumentIdentifier(..)
-  , DidChangeConfigurationParams(..)
   , toNormalizedUri
   , TextEdit(..)
   , DocumentRangeFormattingParams(..)

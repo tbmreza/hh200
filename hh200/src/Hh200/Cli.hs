@@ -15,36 +15,29 @@ module Hh200.Cli
 
 
 import           Options.Applicative
-import           Control.Monad.IO.Class (liftIO)
-import           Control.Monad (forM_, replicateM, void, when)
-import           Control.Concurrent
-import           Control.Concurrent.STM
+import           Control.Monad (forM_, void, when)
 import           System.Posix.Signals (installHandler, sigINT, Handler(CatchOnce))
-import           System.Exit (exitWith, ExitCode(ExitFailure, ExitSuccess))
+import           System.Exit (exitWith, ExitCode(ExitFailure))
 import           System.IO (hPutStrLn, stderr, stdout)
 import qualified System.IO (hFlush)
 import           System.Directory (getCurrentDirectory, doesFileExist)
 import           System.Environment (getEnvironment)
 import           System.FilePath (takeDirectory, takeFileName)
 import           Hh200.Inputs (RunInputs (..), FilePolicy (..), externalVars, parseVarArg)
-import           Data.Aeson (ToJSON (..))
 import qualified Data.Aeson as Json (encode)
 import           Data.Maybe (fromMaybe)
 import           Data.Text (Text, pack)
-import           Database.SQLite.Simple (Connection)
 import qualified Data.ByteString.Lazy as BL
 
 
 import           Hh200.Version (versionString)
-import           Hh200.TokenBucketWorkerPool (RunState(..), courier)
 import           Hh200.Types
 import qualified Hh200.Scanner as Scanner
 import qualified Hh200.Curl as Curl
-import           Hh200.Database (HtmlReportData, initDb, insertRun, RunRow(..), RREndTime(..))
+import           Hh200.Database (HtmlReportData, initDb)
 import qualified Hh200.Database as AppDb
 import           Hh200.LanguageServer (runTcp, runStdio)
 import           Hh200.McpServer (runMcpStdio)
-import           Hh200.Control (ControlSignal (..), controlSocketPath, parseControlSignal, startControlListener)
 import           Hh200.Dashboard (startServer)
 import           Hh200.Runner (ForegroundRun (..), defaultRunName, runForeground)
 import qualified Hh200.Http as Http

@@ -12,17 +12,14 @@ import           Control.Monad (forM, forM_, when)
 import           Data.Aeson (ToJSON (..), object, (.=))
 import qualified Data.ByteString as BS
 import qualified Data.ByteString.Base64 as B64
-import qualified Data.ByteString.Char8 as BSC
 import           Data.Int (Int64)
 import           Data.Text (Text)
 import qualified Data.Text as Text
 import qualified Data.Text.Encoding as TE
 import           Database.SQLite.Simple (query, Only (..), Connection, Query (..), ToRow (..), FromRow (..), toRow, fromRow, execute_, execute, close, open, field, query_, lastInsertRowId, withImmediateTransaction)
-import           Network.HTTP.Types.Header (HeaderName)
 import           System.Directory (XdgDirectory (XdgData), getXdgDirectory, createDirectoryIfMissing)
 import           System.Environment (lookupEnv)
-import           System.Exit (exitSuccess)
-import           System.FilePath ((<.>), (</>), takeDirectory)
+import           System.FilePath ((</>), takeDirectory)
 
 
 data HtmlReportData = HtmlReportData

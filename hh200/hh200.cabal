@@ -175,3 +175,27 @@ test-suite hh200-test
     , warp
     , warp-tls
   default-language: Haskell2010
+
+benchmark hh200-bench-connections
+  type: exitcode-stdio-1.0
+  main-is: Connections.hs
+  other-modules:
+      Paths_hh200
+  hs-source-dirs:
+      bench
+  ghc-options: -Wall -Wcompat -Widentities -Wincomplete-record-updates -Wincomplete-uni-patterns -Wmissing-export-lists -Wmissing-home-modules -Wpartial-fields -Wredundant-constraints -threaded -rtsopts -with-rtsopts=-N
+  build-depends:
+      base >=4.7 && <5
+    , bytestring
+    , directory
+    , filepath
+    , http-types
+    , network
+    , optparse-applicative
+    , process
+    , temporary
+    , time
+    , unix
+    , wai
+    , warp
+  default-language: Haskell2010

@@ -177,3 +177,27 @@ tests:
     - TokenBucketWorkerPoolSpec
     - ValidateSpec
     - VersionSpec
+
+benchmarks:
+  # Concurrent connections per process; see ROADMAP.md. Run with
+  #   stack bench --ba "--hh200 $(stack path --local-install-root)/bin/hh200"
+  hh200-bench-connections:
+    main:                Connections.hs
+    source-dirs:         bench
+    ghc-options:
+    - -threaded
+    - -rtsopts
+    - -with-rtsopts=-N
+    dependencies:
+    - bytestring
+    - directory
+    - filepath
+    - http-types
+    - network
+    - optparse-applicative
+    - process
+    - temporary
+    - time
+    - unix
+    - wai
+    - warp

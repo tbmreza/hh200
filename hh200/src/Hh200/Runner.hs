@@ -245,11 +245,12 @@ launchWorkers conn runId inputs script sock nvu duration rampUp = do
                 ++ " (" ++ why ++ "); pause/resume/stop will not reach it")
             pure (pure ())
     drawer <- replicateM nvu newEmptyMVar
+    newMgr <- Http.managerFactory (riTls inputs)
     (capCtx, flushCapture) <- startCapture conn runId
     forM_ (zip [0 ..] drawer) $ \(workerId, hole) -> do
         _ <- forkIO $ do
             when (workerId > 0) $ threadDelay (staggerMicros rampUp nvu workerId)
-            courier (Just (capCtx workerId)) inputs script (cue, duration) hole
+            courier (Just (capCtx workerId)) newMgr inputs script (cue, duration) hole
         pure ()
 
     when (duration > 0) $ do
@@ -333,9 +334,10 @@ runForeground onStart fr = do
     cue <- newTVarIO Running
     let stop = atomically (writeTVar cue Stopped)
     drawer <- replicateM (frNvu fr) newEmptyMVar
+    newMgr <- Http.managerFactory (riTls (frInputs fr))
     forM_ (zip [0 ..] drawer) $ \(workerId, hole) ->
         forkIO $ courier (fmap (\(_, capCtx, _) -> capCtx workerId) recording)
-                         (frInputs fr) (frScript fr) (cue, frDuration fr) hole
+                         newMgr (frInputs fr) (frScript fr) (cue, frDuration fr) hole
     onStart stop
 
     -- Control channel: pause/resume/stop from the dashboard or MCP.

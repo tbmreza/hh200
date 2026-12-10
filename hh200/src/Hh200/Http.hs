@@ -1,6 +1,21 @@
+-- | The HTTP client behind every request a run sends: TLS options, and the
+-- managers (connection pools) the virtual users send through.
 module Hh200.Http
-    where
+  ( Manager
+  , Request
+  , Response
+  , HttpException
+  , TlsOptions (..)
+  , defaultTlsOptions
+  , managerFactory
+  , newManager
+  , loadCaStore
+  , tlsWarnings
+  , httpLbs
+  , getStatus
+  ) where
 
+import           Control.Exception (SomeException, throwIO, try)
 import qualified Network.HTTP.Client as HC
 import qualified Network.HTTP.Client.TLS as HCT
 import qualified Network.Connection as NC
@@ -8,20 +23,11 @@ import qualified Network.TLS as TLS
 import           Data.X509.CertificateStore (CertificateStore, readCertificateStore)
 import           System.X509 (getSystemCertificateStore)
 import           Network.HTTP.Types.Status (Status)
-import           Network.HTTP.Types.Header (HeaderName, ResponseHeaders)
 import qualified Data.ByteString.Lazy as LBS
-import qualified Data.ByteString.Char8 as BS
 
--- Guessed (any benchmark results will validate or override) criteria for
--- Manager sharing:
--- 1. Unchanging hosts: fully analyzed hhs script can tell when to instantiate
---                      new Manager.
--- 2. Load test mode
--- ??: housekeep warnings; a good prompt for claude code to refactor current Http backend module that I have to such record of closures
 type Manager = HC.Manager
 type Request = HC.Request
 type Response = HC.Response LBS.ByteString
-type RequestBody = HC.RequestBody
 type HttpException = HC.HttpException
 
 -- | How HTTPS decides whether to trust a server.
@@ -38,20 +44,35 @@ data TlsOptions = TlsOptions
 defaultTlsOptions :: TlsOptions
 defaultTlsOptions = TlsOptions { tlsCaCerts = [], tlsInsecure = False }
 
--- | A manager for both @http://@ and @https://@. Create one per worker and
--- keep it for the worker's lifetime: it pools connections, so later
+-- | Load the TLS options once and return an action that makes managers for
+-- both @http://@ and @https://@ from them. Give each worker its own manager
+-- and keep it for the worker's lifetime: it pools connections, so later
 -- iterations skip the TCP and TLS handshakes.
 --
--- Throws 'userError' if a @--cacert@ path holds no certificates; check the
--- options with 'loadCaStore' first to report that before a run starts.
+-- Make one factory per run, not per worker: loading parses the whole system
+-- CA store, and a manager made by 'HC.newManager' on its own keeps a private
+-- copy (about 1.5 MB, and 14 ms to parse). The managers from one factory share
+-- one store.
+--
+-- Doesn't throw. If a @--cacert@ path holds no certificates, every manager it
+-- makes throws 'userError' instead; check the options with 'loadCaStore'
+-- first to report that before a run starts.
+managerFactory :: TlsOptions -> IO (IO Manager)
+managerFactory opts = do
+    loaded <- try (managerSettings opts) :: IO (Either SomeException HC.ManagerSettings)
+    pure (either throwIO HC.newManager loaded)
+
+-- | One manager, for a one-off request. Throws like the managers from
+-- 'managerFactory'.
 newManager :: TlsOptions -> IO Manager
-newManager opts = HC.newManager =<< managerSettings opts
+newManager opts = do
+    make <- managerFactory opts
+    make
 
 managerSettings :: TlsOptions -> IO HC.ManagerSettings
 managerSettings opts
-    | tlsInsecure opts =
-        pure (HCT.mkManagerSettings (NC.TLSSettingsSimple True False False TLS.defaultSupported) Nothing)
-    | null (tlsCaCerts opts) = pure HCT.tlsManagerSettings
+    | tlsInsecure opts = withContext (NC.TLSSettingsSimple True False False TLS.defaultSupported)
+    | null (tlsCaCerts opts) = withContext (NC.TLSSettingsSimple False False False TLS.defaultSupported)
     | otherwise = do
         system <- getSystemCertificateStore
         extra <- mapM (\p -> either (ioError . userError) pure =<< loadCaStore p) (tlsCaCerts opts)
@@ -61,7 +82,13 @@ managerSettings opts
                 { TLS.clientSupported = TLS.defaultSupported
                 , TLS.clientShared = TLS.defaultShared { TLS.sharedCAStore = system <> mconcat extra }
                 }
-        pure (HCT.mkManagerSettings (NC.TLSSettings params) Nothing)
+        withContext (NC.TLSSettings params)
+  where
+    -- The context holds the system CA store, loaded here once. Without one,
+    -- http-client-tls loads a fresh store for every manager.
+    withContext tls = do
+        context <- NC.initConnectionContext
+        pure (HCT.mkManagerSettingsContext (Just context) tls Nothing)
 
 -- | Read a @--cacert@ path: a PEM file (one or more certificates) or a
 -- directory of them.
@@ -76,23 +103,8 @@ tlsWarnings opts =
     [ "warning: --insecure: TLS certificates are not verified; anyone in the path can impersonate the server"
     | tlsInsecure opts ]
 
-closeManager :: Manager -> IO ()
-closeManager = HC.closeManager
-
-parseRequest :: String -> IO Request
-parseRequest = HC.parseRequest
-
 httpLbs :: Request -> Manager -> IO Response
 httpLbs = HC.httpLbs
 
 getStatus :: Response -> Status
 getStatus = HC.responseStatus
-
-getBody :: Response -> LBS.ByteString
-getBody = HC.responseBody
-
-getHeaders :: Response -> ResponseHeaders
-getHeaders = HC.responseHeaders
-
-getCookieJar :: Response -> HC.CookieJar
-getCookieJar = HC.responseCookieJar

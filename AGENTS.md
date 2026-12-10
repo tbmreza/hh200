@@ -44,6 +44,13 @@ Checked against the code at `6b4d5eb` (Nov 2026); the other fixes from that chec
      then refuse every run. Treat a row whose control socket doesn't answer as stale.
 
    Then do the check and the insert in one transaction.
-2. **The versions disagree:** `package.yaml` says `0.0.1`, `hh200/CHANGELOG.md` has a placeholder
+2. **Under load, a run with failed VUs can exit 0.** Found by `bench/Connections.hs`: 5,000 VUs
+   against one target on WSL2 (4,096 ports) printed connection errors on both runs, but exited 1
+   once and 0 once. Unconfirmed guess: the failing VUs hadn't finished within `stopGraceMicros`, so
+   `runForeground` saw no failure and marked the run `cancelled`, and a cancelled run exits 0.
+3. **Concurrent VUs' errors interleave character by character on stderr** (`hPutStrLn stderr` on
+   an unbuffered handle from many threads), so under load they're unreadable. Write each message
+   in one call under a lock, or through one writer thread.
+4. **The versions disagree:** `package.yaml` says `0.0.1`, `hh200/CHANGELOG.md` has a placeholder
    `0.1.0.0 - YYYY-MM-DD` and claims the PVP (four-part versions), and the README's packaging
    example uses `v0.1.0`. Needs the owner to pick the version.

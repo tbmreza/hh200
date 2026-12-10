@@ -210,6 +210,13 @@ tlsTests = testGroup "tls"
       assertBool "missing file" (either ("nope.pem" `isInfixOf`) (const False) missing)
       assertBool "not PEM" (either ("README.md" `isInfixOf`) (const False) notPem)
       assertBool "ca.pem loads" (either (const False) (const True) ok)
+  , testCase "a bad --cacert fails each manager a factory makes, not the factory" $ do
+      newMgr <- Http.managerFactory Http.defaultTlsOptions { Http.tlsCaCerts = [tlsFixture "nope.pem"] }
+      first <- try newMgr
+      second <- try newMgr
+      let names (r :: Either SomeException Http.Manager) = either (("nope.pem" `isInfixOf`) . show) (const False) r
+      assertBool "the first manager fails, naming the path" (names first)
+      assertBool "so does the next" (names second)
   ]
   where
     trustCa = Http.defaultTlsOptions { Http.tlsCaCerts = [tlsFixture "ca.pem"] }
