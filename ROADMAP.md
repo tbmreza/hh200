@@ -41,6 +41,22 @@ asks for it.
 - **Memory:** `rqBody` (`Types.hs`) is a `String`, so a multi-megabyte attachment costs tens of MB
   per in-flight request. Switching bodies to `Text` is a separate refactor.
 
+## Fetching a body for a pipe (`hh200 … | sh`)
+
+`hh200 -o - -C 'GET URL' | sh` stands in for `curl -fsSL URL | sh` (`fetchBody` in `Runner.hs`,
+`FetchBodySpec`): the body is read whole and written only when every check passed, and nothing is
+recorded. What's left is the curl front end:
+
+- **curl flags with meaning:** `--curl` ignores `-f`, `-L`, `-s`, `-S` (`ignoredFlags` in
+  `Curl.hs`). hh200 always follows redirects and always fails on an unexpected status. Decide
+  whether a snippet without `-L` should stop at a redirect, and without `-f` should accept any
+  status.
+- **`-o` inside a snippet:** `curl -o FILE URL` in a `--curl` snippet should set the CLI's `-o`.
+- **Readable failures:** a status mismatch prints
+  `status=Status {statusCode = 404, ...}, expect=[...]` and then the request as `GET` with blank
+  lines (`present` in `Execution.hs`), on every run, not just `-o`. Name the URL and the statuses
+  plainly.
+
 ## Asserting that a response contains a captured value
 
 `[Asserts]` can compare a captured value with one place in a response (`>jsonpath "$.items[0].id"

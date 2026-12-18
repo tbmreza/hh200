@@ -6,7 +6,7 @@
 
 -- | TokenBucketWorkerPool uses this module to execute Scripts.
 module Hh200.Execution
-  ( runScriptM, runScriptMWith, CourierCtx(..), CaptureCtx(..)
+  ( runScriptM, runScriptMWith, runScriptFinalEnv, CourierCtx(..), CaptureCtx(..)
   , AssertionFailure(..)
 
   , status200
@@ -320,6 +320,16 @@ runScriptMWith ctx script env = do
     let course :: ProcM CallItem = courseFrom (Just ctx) script
     _undefined <- Tf.runRWST (runMaybeT course) (RunCtx (courierManager ctx) (courierCapture ctx) (courierFiles ctx)) env
     pure ()
+
+-- | Like 'runScriptMWith', but return the env after the last call item, which
+-- holds the last request and response ('BEL.storedResponse'). Throws like it
+-- does: a failed check, a request without a response, or bad input. A script
+-- with no call items returns the env it was given, with no stored response.
+runScriptFinalEnv :: CourierCtx -> Script -> Env -> IO Env
+runScriptFinalEnv ctx script env = do
+    let course :: ProcM CallItem = courseFrom (Just ctx) script
+    (_, final, _) <- Tf.runRWST (runMaybeT course) (RunCtx (courierManager ctx) (courierCapture ctx) (courierFiles ctx)) env
+    pure final
 
 runScriptM :: Script -> Env -> IO ()
 runScriptM script env = do

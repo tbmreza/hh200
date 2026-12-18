@@ -167,6 +167,7 @@ tests:
     - DatabaseSpec
     - ExecutionRunSpec
     - ExecutionSpec
+    - FetchBodySpec
     - ForegroundRunSpec
     - LspSpec
     - McpProtocolSpec

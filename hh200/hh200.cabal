@@ -134,6 +134,7 @@ test-suite hh200-test
       DatabaseSpec
       ExecutionRunSpec
       ExecutionSpec
+      FetchBodySpec
       ForegroundRunSpec
       LspSpec
       McpProtocolSpec

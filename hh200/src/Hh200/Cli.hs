@@ -18,7 +18,7 @@ import           Options.Applicative
 import           Control.Monad (forM_, void, when)
 import           System.Posix.Signals (installHandler, sigINT, Handler(CatchOnce))
 import           System.Exit (exitWith, ExitCode(ExitFailure))
-import           System.IO (BufferMode (..), hPutStrLn, hSetBuffering, stderr, stdout)
+import           System.IO (BufferMode (..), hPutStrLn, hSetBinaryMode, hSetBuffering, stderr, stdout)
 import qualified System.IO (hFlush)
 import           System.Directory (getCurrentDirectory, doesFileExist)
 import           System.Environment (getEnvironment)
@@ -39,7 +39,7 @@ import qualified Hh200.Database as AppDb
 import           Hh200.LanguageServer (runTcp, runStdio)
 import           Hh200.McpServer (runMcpStdio)
 import           Hh200.Dashboard (startServer)
-import           Hh200.Runner (ForegroundRun (..), defaultRunName, runForeground)
+import           Hh200.Runner (ForegroundRun (..), defaultRunName, fetchBody, runForeground)
 import qualified Hh200.Http as Http
 
 
@@ -58,6 +58,7 @@ data Args = Args
   , emitHhs ::     Bool      -- ^ --emit-hhs: print the snippet as .hhs instead of running it
   , insecure ::    Bool      -- ^ --insecure: don't verify TLS certificates
   , caCerts ::     [FilePath] -- ^ --cacert PATH: extra CAs to trust (repeatable)
+  , output ::      Maybe FilePath -- ^ -o PATH: write the last response body there (- for stdout)
   } deriving (Show, Eq)
 
 data MainThread =
@@ -177,9 +178,10 @@ mainCommand = build <$> sourceArgument
                     <*> emitHhsFlag
                     <*> insecureFlag
                     <*> caCertOptions
+                    <*> outputOption
     where
-    build :: Maybe String -> Bool -> Bool -> Int -> Int -> Maybe Int -> Bool -> Bool -> [String] -> Bool -> Bool -> Bool -> [FilePath] -> Args
-    build src ver cl n dur lspP lspS mcpS vs cu em ins cas = mkArgs
+    build :: Maybe String -> Bool -> Bool -> Int -> Int -> Maybe Int -> Bool -> Bool -> [String] -> Bool -> Bool -> Bool -> [FilePath] -> Maybe FilePath -> Args
+    build src ver cl n dur lspP lspS mcpS vs cu em ins cas out = mkArgs
       { source      = src
       , version     = ver
       , call        = cl
@@ -193,6 +195,7 @@ mainCommand = build <$> sourceArgument
       , emitHhs     = em
       , insecure    = ins
       , caCerts     = cas
+      , output      = out
       }
 
 sourceArgument :: Parser (Maybe String)
@@ -263,6 +266,16 @@ caCertOptions = many $ strOption
  <> metavar "PATH"
  <> help "Also trust the CA certificate(s) in PATH, a PEM file or a directory \
          \of them, on top of the system store (repeatable)"
+  )
+
+outputOption :: Parser (Maybe FilePath)
+outputOption = optional $ strOption
+  ( long "output"
+ <> short 'o'
+ <> metavar "PATH"
+ <> help "Run the script once and write the last response body to PATH \
+         \(- for stdout), only if every request passed its checks. \
+         \Records no run. E.g. hh200 -o - -C 'GET URL' | sh"
   )
 
 mcpStdioFlag :: Parser Bool
@@ -419,7 +432,9 @@ goMode :: Script -> Args -> IO ()
 
 goMode script args = do
     inputs <- runInputs
-    testSimple inputs
+    case output args of
+        Nothing -> testSimple inputs
+        Just path -> writeBody inputs path
 
     where
     -- Script of single call item, repeatedly fired for duration unless
@@ -448,6 +463,23 @@ goMode script args = do
             , riFiles = FilePolicy { fpBaseDir = baseDir, fpRoot = Nothing }
             , riTls = tls
             }
+
+    -- -o PATH: one request sequence, nothing recorded, and the body written
+    -- only once it has been read whole and passed every check.
+    writeBody :: RunInputs -> FilePath -> IO ()
+    writeBody inputs path = do
+        when (nvu args /= 1 || duration args /= 0) $ do
+            hPutStrLn stderr "error: --output runs the script once: it can't be combined with --nvu or --duration"
+            exitWith (ExitFailure 2)
+        fetched <- fetchBody inputs script
+        case fetched of
+            Nothing -> exitWith (ExitFailure 1)
+            Just body
+                | path == "-" -> do
+                    hSetBinaryMode stdout True
+                    BL.hPut stdout body
+                    System.IO.hFlush stdout
+                | otherwise -> BL.writeFile path body
 
     testSimple :: RunInputs -> IO ()
     testSimple inputs = do
@@ -502,5 +534,6 @@ mkArgs = Args { mode = HttpLoad
               , emitHhs = False
               , insecure = False
               , caCerts = []
+              , output = Nothing
               -- , browse = Nothing
               }

@@ -15,6 +15,7 @@ module Hh200.Runner
   , startRun
   , ForegroundRun (..)
   , runForeground
+  , fetchBody
   , defaultRunName
   ) where
 
@@ -26,7 +27,7 @@ import           Control.Monad.IO.Class (liftIO)
 import           Control.Monad.Trans.Except (ExceptT (..), runExceptT, except, throwE)
 import           Data.Aeson (Value, object, (.=), FromJSON (..), withObject, (.:), (.:?), (.!=))
 import           Data.Int (Int64)
-import           Control.Exception (SomeException, displayException, try)
+import           Control.Exception (SomeException, displayException, fromException, try)
 import           Data.Maybe (fromMaybe, isJust, isNothing)
 import           Data.Text (Text)
 import qualified Data.Text as Text
@@ -39,7 +40,11 @@ import           System.Timeout (timeout)
 
 import           Hh200.Control (ControlSignal (..), controlSocketPath, parseControlSignal, startControlListener)
 import           Hh200.Database (initDb, closeDb, insertRun, finishRun, getLatestRunningRun, RunRow (..), RREndTime (..), insertCapturedRequest, CapturedRequest (..))
-import           Hh200.Execution (CaptureCtx (..))
+import           Hh200.Execution (AssertionFailure, CaptureCtx (..), CourierCtx (..), runScriptFinalEnv)
+import           Hh200.Inputs (ScriptInputError, seedEnv)
+import qualified BEL
+import qualified Data.ByteString.Lazy as BL
+import qualified Network.HTTP.Client as HC
 import           Hh200.Inputs (RunInputs (..), FilePolicy (..), confinedPath, externalVars)
 import qualified Hh200.Http as Http
 import           Hh200.Scanner (analyze, diagnostics)
@@ -377,6 +382,40 @@ runForeground onStart fr = do
                pure finished
     closeDb conn
     pure failed
+
+-- | Run a script once, as one virtual user, and return the last response's
+-- body: what @hh200 -o PATH@ writes. Nothing is recorded: no @runs@ row, no
+-- captured requests, no control socket. The body is read whole before this
+-- returns, so a connection that drops early is a failure, never a partial
+-- body.
+--
+-- 'Nothing' when the script has no requests, or a request failed (no
+-- response, a failed check, bad input); the reason is already on stderr.
+fetchBody :: RunInputs -> Script -> IO (Maybe BL.ByteString)
+fetchBody inputs script
+    | null (callItems script) = do
+        hPutStrLn stderr "error: the script sends no requests, so there is no body to write"
+        pure Nothing
+    | otherwise = do
+        r <- try $ do
+            mgr <- Http.newManager (riTls inputs)
+            let ctx = CourierCtx { courierName = "hh200a", courierCapture = Nothing
+                                 , courierFiles = riFiles inputs, courierManager = mgr }
+            final <- runScriptFinalEnv ctx script (seedEnv inputs)
+            pure (HC.responseBody (BEL.storedResponse final))
+        case r of
+            Right body -> pure (Just body)
+            Left (e :: SomeException) -> do
+                -- Failed checks and request errors were reported where they
+                -- happened; anything else (a bad --cacert, ...) is told here.
+                when (not (reported e)) $
+                    hPutStrLn stderr ("error: " ++ displayException e)
+                pure Nothing
+  where
+    reported e = or
+        [ isJust (fromException e :: Maybe AssertionFailure)
+        , isJust (fromException e :: Maybe Http.HttpException)
+        , isJust (fromException e :: Maybe ScriptInputError) ]
 
 -- | How long a stopped foreground run waits for in-flight iterations.
 stopGraceMicros :: Int

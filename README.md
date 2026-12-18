@@ -184,6 +184,18 @@ a fixed subset of bash: `NAME=...` assignments, `$(base64 -w 0 PATH)`, one `curl
 continuations and a heredoc. It never runs a shell, and refuses anything else with a line and
 column. `hh200 --curl send.sh --emit-hhs` prints the equivalent `.hhs`.
 
+#### 4. A checked fetch for a pipe
+`-o PATH` (`-` for stdout) runs the script once and writes the last response body, byte for byte,
+but only after every request passed its checks. It stands in for curl in an install one-liner:
+
+```sh
+hh200 -o - -C 'GET https://example.com/install.sh' | sh
+```
+
+An unexpected status, a failed assert or a body cut short (a dropped connection) writes nothing
+and exits 1, so the shell never runs a partial script. Redirects are followed. A fetch records no
+run in the database. `--nvu` and `--duration` can't be combined with it.
+
 ## HTTPS
 `https://` URLs work out of the box: hh200 verifies the server's certificate and host name against
 the system CA store. A failed check stops the run with the reason, e.g.

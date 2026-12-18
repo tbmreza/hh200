@@ -8,6 +8,7 @@ import qualified MustacheSpec
 import qualified DashboardSpec
 import qualified DatabaseSpec
 import qualified ForegroundRunSpec
+import qualified FetchBodySpec
 import qualified TokenBucketWorkerPoolSpec
 import qualified McpProtocolSpec
 import qualified McpResourceSpec
@@ -32,6 +33,7 @@ main = defaultMain $ localOption (NumThreads 1) $ testGroup "Hh200 Tests"
   , DashboardSpec.spec
   , DatabaseSpec.spec
   , ForegroundRunSpec.spec
+  , FetchBodySpec.spec
   , TokenBucketWorkerPoolSpec.spec
   , McpResourceSpec.spec
   , McpProtocolSpec.spec
