@@ -139,7 +139,6 @@ test-suite hh200-test
       LspSpec
       McpProtocolSpec
       McpResourceSpec
-      MustacheSpec
       ReleaseScriptSpec
       ScannerSpec
       TokenBucketWorkerPoolSpec

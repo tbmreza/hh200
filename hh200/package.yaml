@@ -172,7 +172,6 @@ tests:
     - LspSpec
     - McpProtocolSpec
     - McpResourceSpec
-    - MustacheSpec
     - ReleaseScriptSpec
     - ScannerSpec
     - TokenBucketWorkerPoolSpec

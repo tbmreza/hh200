@@ -4,7 +4,6 @@ import           Test.Tasty.Runners (NumThreads (..))
 import qualified LspSpec
 import qualified ScannerSpec
 import qualified ExecutionSpec
-import qualified MustacheSpec
 import qualified DashboardSpec
 import qualified DatabaseSpec
 import qualified ForegroundRunSpec
@@ -28,7 +27,6 @@ main :: IO ()
 main = defaultMain $ localOption (NumThreads 1) $ testGroup "Hh200 Tests"
   [ LspSpec.spec
   , ScannerSpec.spec
-  , MustacheSpec.spec
   , ExecutionSpec.spec
   , DashboardSpec.spec
   , DatabaseSpec.spec

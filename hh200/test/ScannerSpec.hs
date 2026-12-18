@@ -73,6 +73,27 @@ testScanner_lrMustache :: TestTree
 testScanner_lrMustache = testGroup "Lexer and Parser - Mustache"
   [ testCase "Template variable renders" $
       void (parsed "POST http://httpbin.org/post&unused={{100}}")
+
+  , testCase "a URL without a template stays whole" $ do
+      (url, _) <- onlyRequest "GET http://x/api/resource\n"
+      assertEqual "url" (Hh.LexedUrlFull "http://x/api/resource") url
+
+  , testCase "a URL with templates is split into parts" $ do
+      (url, _) <- onlyRequest "GET http://x/{{ID}}/y?q={{Q}}\n"
+      assertEqual "url" (Hh.LexedUrlSegments
+          [BEL.R "http://x/", BEL.L "ID", BEL.R "/y?q=", BEL.L "Q"]) url
+
+  , testCase "a URL with unbalanced templates stays whole" $
+      mapM_ (\u -> do
+                (url, _) <- onlyRequest ("GET " ++ u ++ "\n")
+                assertEqual u (Hh.LexedUrlFull u) url)
+          [ "http://x/{{id"            -- open, no close
+          , "http://x/id}}"            -- close, no open
+          , "http://x/{{a}}{{b}"       -- two opens, one close
+          , "http://x/{{{a}}"          -- triple open
+          , "http://x/{{a}}}}"         -- extra close
+          , "http://x/{}"              -- single braces aren't a template
+          ]
   ]
 
 testScanner_lrInvalid :: TestTree
