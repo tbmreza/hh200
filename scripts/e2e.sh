@@ -62,5 +62,7 @@ if [ "$ready" -ne 1 ]; then
 fi
 
 export PATH="$(dirname "$HH200_BIN"):$PATH"
+# examples/e2e/*.hhs address ocapi as {{BASE}}, so the port is chosen here only.
+export HH200_VAR_BASE="http://$HOST:$PORT"
 echo "==> running golden e2e tests" >&2
 shelltest e2e.test
