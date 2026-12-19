@@ -29,6 +29,10 @@ Planned features live in `ROADMAP.md`, not here. Don't start one unless the owne
 - `bench/Connections.hs` measures connections per process (see `ROADMAP.md`):
   `stack bench --ba "--hh200 $(stack path --local-install-root)/bin/hh200"`. `--keep DIR` keeps each
   run's stderr and database for a look afterwards.
+- `make universe` (`e2e.test`) and `make curl-tests` run the hh200 binary against ocapi
+  (`experiments/ocapi`), and CI's `integration` job runs both. They need `cargo` and
+  `shelltest` (`stack install shelltestrunner-1.11`). `examples/e2e/*.hhs` address ocapi as
+  `{{BASE}}`, which `scripts/e2e.sh` sets; a script that needs a route ocapi lacks adds it there.
 - The fixes below must keep the existing suite passing. A fix that changes behaviour on purpose
   changes or adds the test that pins it, and says so in its commit.
 
@@ -50,3 +54,8 @@ Checked against the code at `6b4d5eb` (Nov 2026); the other fixes from that chec
 2. **The versions disagree:** `package.yaml` says `0.0.1`, `hh200/CHANGELOG.md` has a placeholder
    `0.1.0.0 - YYYY-MM-DD` and claims the PVP (four-part versions), and the README's packaging
    example uses `v0.1.0`. Needs the owner to pick the version.
+3. **A plain-text request body is dropped without a word.** The grammar takes only a JSON
+   `{ ... }` body, but a script with a text line after the request line (`PUT URL`, then
+   `data on stdin`) is accepted and sent with an empty body. `make curl-tests` fails on curl test
+   98 for this (`test/curl/examples/test98.hhs`). Either support text bodies or refuse the line
+   with a parse error; in the second case, add test 98 to `test/curl/skiplist.txt` with the reason.
