@@ -38,7 +38,7 @@ module Hh200.Curl
 import           Control.Monad (foldM, forM, unless, when)
 import           Data.Char (isAlpha, isAlphaNum, isSpace)
 import qualified Data.HashMap.Strict as HM
-import           Data.List (isInfixOf, isPrefixOf, sortOn)
+import           Data.List (dropWhileEnd, isInfixOf, isPrefixOf, isSuffixOf, sortOn)
 import           Data.Maybe (fromMaybe, isJust, listToMaybe)
 import qualified Data.Text as Text
 
@@ -687,8 +687,9 @@ curlToScript src = do
     Right (Script { config = defaultScriptConfig, callItems = [ci], index = emptyDocIndex }, warnings)
 
 -- | The @.hhs@ equivalent of a lowered call item, when @.hhs@ can express it:
--- the URL must start with @http@ or a template, and the body must be a JSON
--- object.
+-- the URL must start with @http@ or a template. A JSON object body is written
+-- as is; any other body as text, byte for byte: on one line between backticks
+-- (@`a=1`@) or, when it ends with a newline, between @```@ fence lines.
 emitHhs :: CallItem -> Either String String
 emitHhs ci = do
     let rs = ciRequestSpec ci
@@ -697,9 +698,7 @@ emitHhs ci = do
             LexedUrlSegments ps -> concatMap partText ps
     unless ("http" `isPrefixOf` url || "{{" `isPrefixOf` url) $
         Left ("the URL " ++ url ++ " doesn't start with http or a template, which .hhs requires; run the snippet with --curl instead")
-    let body = trim (rqBody rs)
-    unless (null body || (take 1 body == "{" && take 1 (reverse body) == "}")) $
-        Left "the body isn't a JSON object, which .hhs can't express; run the snippet with --curl instead"
+    bodyLines <- textBodyLines (rqBody rs)
     let RhsDict hs = rqHeaders rs
         headerLines = [ Text.unpack k ++ ": " ++ concatMap partText v | (k, v) <- sortOn fst (HM.toList hs) ]
         varLines = case sqVars (rqSquares rs) of
@@ -710,9 +709,16 @@ emitHhs ci = do
         [ rqMethod rs ++ " " ++ url ]
         ++ headerLines
         ++ varLines
-        ++ [ body | not (null body) ]
+        ++ bodyLines
         ++ [ "HTTP 200" ]
   where
     partText (BEL.R t) = Text.unpack t
     partText (BEL.L t) = "{{" ++ Text.unpack t ++ "}}"
     trim = dropWhile isSpace . reverse . dropWhile isSpace . reverse
+    textBodyLines raw
+        | null raw = Right []
+        | let b = trim raw, take 1 b == "{" && take 1 (reverse b) == "}" = Right [b]
+        | '\n' `notElem` raw && '\r' `notElem` raw && '`' `notElem` raw = Right ["`" ++ raw ++ "`"]
+        | "\n" `isSuffixOf` raw && not (any isFence (lines raw)) = Right ["```", init raw, "```"]
+        | otherwise = Left "the body can't be written as .hhs text (it has a line break but doesn't end with one, or a backtick on one line, or a ``` line); run the snippet with --curl instead"
+    isFence l = dropWhileEnd isSpace l == "```"

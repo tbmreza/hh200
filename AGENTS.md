@@ -54,8 +54,3 @@ Checked against the code at `6b4d5eb` (Nov 2026); the other fixes from that chec
 2. **The versions disagree:** `package.yaml` says `0.0.1`, `hh200/CHANGELOG.md` has a placeholder
    `0.1.0.0 - YYYY-MM-DD` and claims the PVP (four-part versions), and the README's packaging
    example uses `v0.1.0`. Needs the owner to pick the version.
-3. **A plain-text request body is dropped without a word.** The grammar takes only a JSON
-   `{ ... }` body, but a script with a text line after the request line (`PUT URL`, then
-   `data on stdin`) is accepted and sent with an empty body. `make curl-tests` fails on curl test
-   98 for this (`test/curl/examples/test98.hhs`). Either support text bodies or refuse the line
-   with a parse error; in the second case, add test 98 to `test/curl/skiplist.txt` with the reason.

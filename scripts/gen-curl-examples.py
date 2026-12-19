@@ -341,6 +341,21 @@ def upstream_url(number: int, tag: str, commit: str) -> str:
     return f"{UPSTREAM_REPO}/blob/{ref}/tests/data/test{number}"
 
 
+def hhs_body(body: str) -> str:
+    """Render a request body the way hh200's --emit-hhs does: a JSON object as
+    is; other text byte for byte, on one line between backticks when it has no
+    line break (curl's -d data), else between ``` fences (it must then end with
+    a newline, as curl's <stdin> does).
+    """
+    if body.lstrip().startswith("{"):
+        return body if body.endswith("\n") else body + "\n"
+    if "\n" not in body and "\r" not in body and "`" not in body:
+        return "`" + body + "`\n"
+    if not body.endswith("\n"):
+        raise ValueError("a multi-line body without a final newline has no .hhs form")
+    return "```\n" + body + "```\n"
+
+
 def hhs_program(test: CurlTest, base_url: str, tag: str, commit: str) -> str:
     tokens = tokenize(test.command)
     url = find_url(tokens)
@@ -372,7 +387,7 @@ def hhs_program(test: CurlTest, base_url: str, tag: str, commit: str) -> str:
     text = "\n".join(lines) + "\n"
     text += f"{method} {base_url}{target}\n"
     if body:
-        text += body if body.endswith("\n") else body + "\n"
+        text += hhs_body(body)
     if outcome != "http_error":
         text += f"HTTP {test.status if outcome == 'ok' and test.status is not None else 200}\n"
     return text

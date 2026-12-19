@@ -274,9 +274,10 @@ emitTests = testGroup "--emit-hhs"
                     assertEqual "headers" (rqHeaders a) (rqHeaders b)
                     assertEqual "body" (trim (rqBody a)) (trim (rqBody b))
                 other -> assertFailure ("expected one call item, got " ++ show (length other))
-    , testCase "a form body can't be emitted" $ do
-        (ci, _) <- lowered "curl -d 'a=1' http://x/\n"
-        assertBool "refused" (either ("JSON object" `isInfixOf`) (const False) (emitHhs ci))
+    , testCase "a form body emits as a one-line text body with the same bytes" $
+        emitsBack "curl -d 'a=1&b=2' http://x/\n" "`a=1&b=2`"
+    , testCase "a multi-line body ending in a newline emits as a ``` block with the same bytes" $
+        emitsBack "curl --data-binary @- http://x/ <<EOF\nline one\nline two\nEOF\n" "```"
     , testCase "a URL that starts with a variable emits .hhs that parses back" $ do
         (ci, _) <- lowered "curl \"$BASE/x\"\n"
         text <- either (\e -> assertFailure e >> fail "unreachable") pure (emitHhs ci)
@@ -292,3 +293,15 @@ emitTests = testGroup "--emit-hhs"
     ]
   where
     trim = reverse . dropWhile (`elem` (" \n" :: String)) . reverse . dropWhile (`elem` (" \n" :: String))
+    -- The snippet emits .hhs holding the given line, which parses back to the
+    -- same body, byte for byte.
+    emitsBack src line = do
+        (ci, _) <- lowered src
+        text <- either (\e -> assertFailure e >> fail "unreachable") pure (emitHhs ci)
+        assertBool ("emitted:\n" ++ text) (line `elem` lines text)
+        r <- analyze (snippet text)
+        case r of
+            Left err -> assertFailure ("emitted .hhs doesn't parse: " ++ err ++ "\n" ++ text)
+            Right script -> case callItems script of
+                [back] -> assertEqual "body" (rqBody (ciRequestSpec ci)) (rqBody (ciRequestSpec back))
+                other -> assertFailure ("expected one call item, got " ++ show (length other))
