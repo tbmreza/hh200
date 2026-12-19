@@ -1,3 +1,4 @@
+{-# LANGUAGE OverloadedStrings #-}
 {-# LANGUAGE InstanceSigs #-}
 {-# LANGUAGE TypeSynonymInstances #-}
 {-# LANGUAGE FlexibleInstances #-}
@@ -23,12 +24,13 @@ import           Data.List (isInfixOf, isPrefixOf)
 import           Data.Text (Text)
 import qualified Data.Text as Text
 import qualified Data.Text.Encoding as TE
+import           Data.Maybe (listToMaybe)
 import           Data.Text.Encoding.Error (lenientDecode)
 
--- import Hh200.Types (Script(..), HostInfo(..), Snippet(..), hiHh200Conf, defaultHostInfo)
 import Hh200.Types (Script(..), HostInfo(..), Snippet(..), defaultHostInfo, SrcPos, SrcSpan(..), DocIndex(..), DiagCode(..), Diagnostic(..))
-import L
-import P
+import           L ( Alex, AlexPosn (..), AlexUserState (..), LexError (..), Token (..)
+                  , alexGetUserState, alexMonadScan, alexScanTokens, alexSetUserState, lexErrorMsg, runAlex )
+import           P (parse)
 
 
 gatherHostInfo :: IO HostInfo
@@ -37,10 +39,10 @@ gatherHostInfo = do
     up <- tryReadProcess "uptime" ["-p"]
     
     pure defaultHostInfo
-        { hiHostname = hn
-        , hiUptime = up
-        , hiOs = Just Info.os
-        , hiArch = Just Info.arch
+        { hiHostname = Text.pack <$> hn
+        , hiUptime = Text.pack <$> up
+        , hiOs = Just (Text.pack Info.os)
+        , hiArch = Just (Text.pack Info.arch)
         }
 
 tryReadProcess :: FilePath -> [String] -> IO (Maybe String)
@@ -56,35 +58,37 @@ trim = f . f where
 
 
 class Analyze a where
-    analyze :: a -> IO (Either String Script)
+    analyze :: a -> IO (Either Text Script)
 
 instance Analyze Snippet where
-    analyze :: Snippet -> IO (Either String Script)
-    analyze (Snippet s) =
-        case scanSafe (Text.unpack (TE.decodeUtf8With lenientDecode (L8.toStrict s))) of
-            Left e -> pure (Left (lexErrorMsg e))
-            Right tokens -> fmap (either (Left . fst) Right) (parseTokens tokens)
+    analyze :: Snippet -> IO (Either Text Script)
+    analyze (Snippet s) = analyzeSource (Text.unpack (TE.decodeUtf8With lenientDecode (L8.toStrict s)))
 
 instance Analyze FilePath where
-    analyze :: FilePath -> IO (Either String Script)
+    analyze :: FilePath -> IO (Either Text Script)
     analyze path = do
         exists <- doesFileExist path
         case exists of
-            False -> pure (Left ("file not found: " ++ path))
+            False -> pure (Left ("file not found: " <> Text.pack path))
             True  -> readScript path
 
-readScript :: FilePath -> IO (Either String Script)
-readScript path = do
-    loaded <- readFile path
-    case scanSafe loaded of
-        Left e -> pure (Left (lexErrorMsg e))
-        Right tokens -> fmap (either (Left . fst) Right) (parseTokens tokens)
+readScript :: FilePath -> IO (Either Text Script)
+readScript path = readFile path >>= analyzeSource
+
+-- | Lex and parse script source. The lexer works on String.
+analyzeSource :: String -> IO (Either Text Script)
+analyzeSource src = case scanSafe src of
+    Left e -> pure (Left (Text.pack (lexErrorMsg e)))
+    Right tokens -> fmap (either (Left . Text.pack . fst) Right) (parseTokens tokens)
 
 scanSafe :: String -> Either LexError [Token]
 scanSafe = alexScanTokens
 
-complete :: String -> Int -> [String]
-complete input pos = 
+complete :: Text -> Int -> [Text]
+complete input pos = map Text.pack (completeString (Text.unpack input) pos)
+
+completeString :: String -> Int -> [String]
+completeString input pos =
     let prefix = take pos input
         revPrefix = reverse prefix
         partial = reverse $ takeWhile (`notElem` (" \t\n" :: String)) revPrefix
@@ -95,7 +99,7 @@ complete input pos =
             Left _ -> [] -- Fallback if scan fails
 
         blockHeaders = filter isBlockHeader tokens
-        lastBlock = if null blockHeaders then Nothing else Just (last blockHeaders)
+        lastBlock = listToMaybe (reverse blockHeaders)
 
         isBlockHeader (KW_CONFIGS _) = True
         isBlockHeader (KW_CAPTURES _) = True
@@ -203,9 +207,9 @@ tokenSpan t = (offset, len)
         LEX_ERROR _ _ -> 1
         EOF _ -> 0
 
-hover :: String -> Int -> Maybe String
-hover input pos = 
-    case scanSafe input of
+hover :: Text -> Int -> Maybe Text
+hover input pos =
+    case scanSafe (Text.unpack input) of
         Left _ -> Nothing
         Right tokens -> 
             case filter (covering pos) tokens of
@@ -213,11 +217,7 @@ hover input pos =
                 [] -> Nothing
 
     where
-    -- covering p t = 
-    --     let (start, len) = tokenSpan t
-    --     in p >= start && p < (start + len)
-
-    docFor :: Token -> Maybe String
+    docFor :: Token -> Maybe Text
     docFor t = case t of
         METHOD _ _ -> Just "HTTP Method"
         KW_CONFIGS _ -> Just "Configuration block"
@@ -236,9 +236,9 @@ parseTokens tokens = do
 
 -- | Lex and parse, returning structured diagnostics (first failure) or the
 -- parsed 'Script'. This is the single entry point for diagnostics consumers.
-parseWithDiagnostics :: String -> IO (Either [Diagnostic] Script)
+parseWithDiagnostics :: Text -> IO (Either [Diagnostic] Script)
 parseWithDiagnostics input =
-    case scanSafe input of
+    case scanSafe (Text.unpack input) of
         Left lexErr -> pure (Left [lexicalDiagnostic lexErr])
         Right tokens -> do
             r <- parseTokens tokens
@@ -247,7 +247,7 @@ parseWithDiagnostics input =
                 Right s -> Right s
 
 -- | Lex and parse, returning diagnostics only (empty when the script is valid).
-diagnostics :: String -> IO [Diagnostic]
+diagnostics :: Text -> IO [Diagnostic]
 diagnostics input = do
     r <- parseWithDiagnostics input
     pure (either id (const []) r)
@@ -255,19 +255,19 @@ diagnostics input = do
 lexicalDiagnostic :: LexError -> Diagnostic
 lexicalDiagnostic (LexError p msg) =
     let (l, c) = posToLineCol p
-    in Diagnostic (SrcSpan (l, c) (l, c + 1)) LexicalError msg (lexicalHint msg)
+    in Diagnostic (SrcSpan (l, c) (l, c + 1)) LexicalError (Text.pack msg) (lexicalHint msg)
 
 parseDiagnostic :: String -> [Token] -> Diagnostic
 parseDiagnostic err tokens =
     let (l, c) = case tokens of
             (t : _) -> posToLineCol (getPos t)
             [] -> (1, 1)
-    in Diagnostic (SrcSpan (l, c) (l, c + 1)) ParseError (firstLine err) parseHint
+    in Diagnostic (SrcSpan (l, c) (l, c + 1)) ParseError (Text.pack (firstLine err)) parseHint
 
 posToLineCol :: AlexPosn -> (Int, Int)
 posToLineCol (AlexPn _ l c) = (l, c)
 
-lexicalHint :: String -> String
+lexicalHint :: String -> Text
 lexicalHint msg
     | "unbalanced braces" `isInfixOf` msg =
         "Ensure every '{' has a matching '}'."
@@ -279,14 +279,14 @@ lexicalHint msg
 firstLine :: String -> String
 firstLine = takeWhile (/= '\n')
 
-parseHint :: String
+parseHint :: Text
 parseHint = "Check the syntax against the hh200 grammar."
 
-documentSymbols :: String -> [(String, (Int, Int))]
-documentSymbols input = 
-    case scanSafe input of
+documentSymbols :: Text -> [(Text, (Int, Int))]
+documentSymbols input =
+    case scanSafe (Text.unpack input) of
         Left _ -> []
-        Right tokens -> findSymbols tokens
+        Right tokens -> [ (Text.pack name, pos) | (name, pos) <- findSymbols tokens ]
 
     where
     findSymbols :: [Token] -> [(String, (Int, Int))]
@@ -317,13 +317,6 @@ documentSymbols input =
                         (more, rest) = extractCaps ts
                     in ((s, (l, c)) : more, rest)
                 _ -> extractCaps ts
-
-    -- isBlockStart (KW_CONFIGS _) = True
-    -- isBlockStart (KW_CAPTURES _) = True
-    -- isBlockStart (KW_ASSERTS _) = True
-    -- isBlockStart (KW_HTTP _) = True
-    -- isBlockStart (METHOD _ _) = True
-    -- isBlockStart _ = False
 
 isBlockStart :: Token -> Bool
 isBlockStart (KW_CONFIGS _) = True
@@ -421,22 +414,23 @@ covering p t =
     in p >= start && p < (start + len)
 
 -- ??: after lsp format on save, implement Text based alternative implementation and bench
-formatRange :: String -> ((Int, Int), (Int, Int)) -> [((Int, Int), (Int, Int), String)]
+formatRange :: Text -> ((Int, Int), (Int, Int)) -> [((Int, Int), (Int, Int), Text)]
 formatRange    input     ((startL, startC), (endL, endC)) =
-    let allLines = lines input
+    let allLines = lines (Text.unpack input)
         -- Assume single line for this test case
-        targetLine = if length allLines >= startL then allLines !! (startL - 1) else ""
+        targetLine = case drop (startL - 1) allLines of
+            (l:_) | startL >= 1 -> l
+            _ -> ""
         -- Take substring. Column 1-based.
         -- "{\"a\":1, \"b\":2}" -> startC=1, endC=16.
         -- take (16 - 1 + 1) . drop (1 - 1)
         subStr = take (endC - startC + 1) $ drop (startC - 1) targetLine
 
-        formatted = if not (null subStr) && head subStr == '{'  -- ??: partial fn head
-                    then simpleJsonFormat subStr
-                    else subStr
+        formatted = case subStr of
+            ('{':_) -> simpleJsonFormat subStr
+            _ -> subStr
 
-    -- [ ((Int, Int),       (Int, Int),   String) ]
-    in [ ((startL, startC), (endL, endC), formatted) ]
+    in [ ((startL, startC), (endL, endC), Text.pack formatted) ]
 
 simpleJsonFormat :: String -> String
 simpleJsonFormat s = 

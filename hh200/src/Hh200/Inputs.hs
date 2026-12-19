@@ -63,7 +63,7 @@ defaultRunInputs = RunInputs { riVars = HM.empty, riFiles = defaultFilePolicy, r
 -- | A call item can't be sent because of its inputs: an unbound @{{NAME}}@, a
 -- missing file, or a path outside the script root. Raised before any request
 -- for that call item goes out.
-newtype ScriptInputError = ScriptInputError String
+newtype ScriptInputError = ScriptInputError Text
     deriving (Show)
 
 instance Exception ScriptInputError
@@ -71,6 +71,7 @@ instance Exception ScriptInputError
 -- | Environment variables with this prefix become script variables, minus the
 -- prefix (@HH200_VAR_API_KEY@ binds @API_KEY@). Only prefixed variables are
 -- exposed, so the dashboard doesn't hand its whole environment to scripts.
+-- String, like the environment 'getEnvironment' gives.
 varEnvPrefix :: String
 varEnvPrefix = "HH200_VAR_"
 
@@ -86,10 +87,10 @@ externalVars environment cliVars = HM.fromList (fromEnv ++ fromCli)
     fromCli = [ (Text.pack k, Aeson.String (Text.pack v)) | (k, v) <- cliVars ]
 
 -- | Parse a @--var@ argument, @NAME=VALUE@. The value may contain @=@.
-parseVarArg :: String -> Either String (String, String)
+parseVarArg :: String -> Either Text (String, String)
 parseVarArg s = case break (== '=') s of
     (name, '=' : value) | validName name -> Right (name, value)
-    _ -> Left ("--var expects NAME=VALUE with NAME made of letters, digits and _, got: " ++ s)
+    _ -> Left ("--var expects NAME=VALUE with NAME made of letters, digits and _, got: " <> Text.pack s)
 
 validName :: String -> Bool
 validName name@(c : _) = not (isDigit c) && all (\x -> isAlphaNum x || x == '_') name
@@ -116,29 +117,29 @@ confinedPath mRoot base raw = do
                 else Nothing
 
 -- | Resolve a file a script names under the policy, and check it exists.
-resolveScriptFile :: FilePolicy -> FilePath -> IO (Either String FilePath)
+resolveScriptFile :: FilePolicy -> FilePath -> IO (Either Text FilePath)
 resolveScriptFile policy raw = do
     mPath <- confinedPath (fpRoot policy) (fpBaseDir policy) raw
     case mPath of
-        Nothing -> pure (Left ("file path escapes the script root: " ++ raw))
+        Nothing -> pure (Left ("file path escapes the script root: " <> Text.pack raw))
         Just path -> do
             exists <- doesFileExist path
             pure $ if exists
                 then Right path
-                else Left ("file not found: " ++ raw ++ " (resolved to " ++ path ++ ")")
+                else Left ("file not found: " <> Text.pack raw <> " (resolved to " <> Text.pack path <> ")")
 
 -- | The value of a rendered @[Vars]@ entry. @file,PATH@ binds the file's text
 -- (UTF-8); @base64-file,PATH@ binds the base64 of its bytes; anything else is
 -- bound as the string itself.
-readVarValue :: FilePolicy -> Text -> IO (Either String Aeson.Value)
+readVarValue :: FilePolicy -> Text -> IO (Either Text Aeson.Value)
 readVarValue policy t
     | Just p <- Text.stripPrefix "base64-file," t = withFile p $ \bytes ->
         Right (Aeson.String (TE.decodeLatin1 (B64.encode bytes)))
     | Just p <- Text.stripPrefix "file," t = withFile p $ \bytes ->
         case TE.decodeUtf8' bytes of
             Right text -> Right (Aeson.String text)
-            Left _ -> Left ("file is not valid UTF-8 text: " ++ Text.unpack (Text.strip p)
-                            ++ " (use base64-file, for binary files)")
+            Left _ -> Left ("file is not valid UTF-8 text: " <> Text.strip p
+                            <> " (use base64-file, for binary files)")
     | otherwise = pure (Right (Aeson.String t))
   where
     withFile p k = do

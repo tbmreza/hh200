@@ -19,14 +19,14 @@ module Hh200.TokenBucketWorkerPool
   ) where
 
 
-import           Control.Concurrent
+import           Control.Concurrent (MVar, putMVar, threadDelay)
 import           Control.Concurrent.Async (async, cancel, Async)
 import           Control.Concurrent.STM (TVar, STM, atomically, newTVar, readTVar, writeTVar, check, modifyTVar', retry)
 import           Control.Exception (bracket, try, SomeException)
 import           Control.Monad (forever)
 
 import           Hh200.Types
-import           Hh200.Execution (runScriptMWith, CourierCtx(..), CaptureCtx)
+import           Hh200.Execution (runScriptMWith, CourierCtx(..), CaptureCtx, Reporter)
 import           Hh200.Inputs (RunInputs (..), seedEnv)
 import qualified Hh200.Http as Http
 
@@ -37,9 +37,9 @@ data RunState = Running | Paused | Stopped
 -- | One virtual user: runs the script until @cue@ says stop, or once when the
 -- duration is 0. @newMgr@ makes its manager (see 'Http.managerFactory'; share
 -- one factory across a run's couriers). Puts 'True' in @done@ if the script
--- failed.
-courier :: Maybe CaptureCtx -> IO Http.Manager -> RunInputs -> Script -> (TVar RunState, Int) -> MVar Bool -> IO ()
-courier    mCapture          newMgr             inputs       script    (cue, dur)              done = do
+-- failed. Every courier of a run shares one @reporter@.
+courier :: Reporter -> Maybe CaptureCtx -> IO Http.Manager -> RunInputs -> Script -> (TVar RunState, Int) -> MVar Bool -> IO ()
+courier    reporter    mCapture          newMgr             inputs       script    (cue, dur)              done = do
     r <- try (newMgr >>= loop) :: IO (Either SomeException ())
     putMVar done $ case r of
         Left _  -> True
@@ -58,7 +58,7 @@ courier    mCapture          newMgr             inputs       script    (cue, dur
                         _ -> pure ()
                 loop mgr
             Running -> do
-                let courierCtx = CourierCtx { courierName = "hh200a", courierCapture = mCapture, courierFiles = riFiles inputs, courierManager = mgr }  -- ??: freshCourierName
+                let courierCtx = CourierCtx { courierName = "hh200a", courierCapture = mCapture, courierFiles = riFiles inputs, courierManager = mgr, courierReporter = reporter }  -- ??: freshCourierName
                 -- Each iteration starts from the external variables only.
                 (runScriptMWith courierCtx) script (seedEnv inputs)
                 threadDelay 4000

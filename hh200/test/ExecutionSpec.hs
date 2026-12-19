@@ -55,6 +55,8 @@ spec = testGroup "Execution"
   , testRenderRequestCookiesEmpty
   , testRenderRequestCookiesSingle
   , testRenderRequestCookiesMultiple
+  , testRenderRequestCookiesUtf8Name
+  , testBuildRequestNumericHeader
   , testBodyPartToPartText
   , testBuildRequestCookiesWired
   , testApplyBodyJson
@@ -167,8 +169,8 @@ phase0Tests = testGroup "phase 0"
   , testCase "describeHttpException: a refused connection says so" $ do
       req <- HC.parseRequest "http://127.0.0.1:1/"
       let e = HC.HttpExceptionRequest req (HC.ConnectionFailure (toException (userError "Connection refused")))
-      assertBool "mentions the connection" ("connection failed" `isInfixOf` describeHttpException e)
-      assertBool "keeps the cause" ("Connection refused" `isInfixOf` describeHttpException e)
+      assertBool "mentions the connection" ("connection failed" `Text.isInfixOf` describeHttpException e)
+      assertBool "keeps the cause" ("Connection refused" `Text.isInfixOf` describeHttpException e)
   , testCase "describeHttpException: TLS certificate failures read as such" $ do
       req <- HC.parseRequest "https://127.0.0.1:1/"
       let tlsFail err = HC.HttpExceptionRequest req (HC.InternalException (toException (TLS.HandshakeFailed err)))
@@ -179,7 +181,7 @@ phase0Tests = testGroup "phase 0"
           "TLS: handshake failed: certificate has expired"
           (describeHttpException (tlsFail (TLS.Error_Protocol "certificate has expired" TLS.CertificateExpired)))
   , testCase "describeHttpException: a bad URL names it" $
-      assertBool "names the URL" ("nope" `isInfixOf` describeHttpException (HC.InvalidUrlException "nope" "Invalid URL"))
+      assertBool "names the URL" ("nope" `Text.isInfixOf` describeHttpException (HC.InvalidUrlException "nope" "Invalid URL"))
   , testCase "redactHeader: credential headers are redacted, others kept" $ do
       let redacted n = snd (redactHeader (CI.mk n, "secret"))
       mapM_ (\n -> assertEqual (BS.unpack n) "[REDACTED]" (redacted n))
@@ -189,8 +191,8 @@ phase0Tests = testGroup "phase 0"
   , testCase "present: Authorization is redacted" $ do
       let hs = RhsDict (HM.fromList [("Authorization", [BEL.R "Bearer re_live_123"])])
           out = present (withBody "" hs)
-      assertBool ("leaked: " ++ out) (not ("re_live_123" `isInfixOf` out))
-      assertBool ("not marked: " ++ out) ("[REDACTED]" `isInfixOf` out)
+      assertBool ("leaked: " ++ Text.unpack out) (not ("re_live_123" `Text.isInfixOf` out))
+      assertBool ("not marked: " ++ Text.unpack out) ("[REDACTED]" `Text.isInfixOf` out)
   ]
   where
     withBody b hs = mkCallItem
@@ -323,8 +325,8 @@ testRenderRequestQueryMultiple = testCase "renderRequestQuery: multiple params" 
             , ("b", [BEL.R "2"])
             ]
     result <- renderRequestQuery newEnv (Just (RequestSquareQuery input))
-    assertBool "contains both params" (("a=1" `isInfixOf` result) && ("b=2" `isInfixOf` result))
-    assertBool "has ampersand" ('&' `elem` result)
+    assertBool "contains both params" (("a=1" `Text.isInfixOf` result) && ("b=2" `Text.isInfixOf` result))
+    assertBool "has ampersand" ("&" `Text.isInfixOf` result)
 
 testRenderRequestFormEmpty :: TestTree
 testRenderRequestFormEmpty = testCase "renderRequestForm: empty input" $ do
@@ -344,8 +346,8 @@ testRenderRequestFormMultiple = testCase "renderRequestForm: multiple fields" $ 
             , ("age", [BEL.R "30"])
             ]
     result <- renderRequestForm newEnv (Just (RequestSquareForm input))
-    assertBool "contains both fields" (("name=John" `isInfixOf` result) && ("age=30" `isInfixOf` result))
-    assertBool "has ampersand" ('&' `elem` result)
+    assertBool "contains both fields" (("name=John" `Text.isInfixOf` result) && ("age=30" `Text.isInfixOf` result))
+    assertBool "has ampersand" ("&" `Text.isInfixOf` result)
 
 testRenderRequestCookiesEmpty :: TestTree
 testRenderRequestCookiesEmpty = testCase "renderRequestCookies: empty input" $ do
@@ -366,6 +368,23 @@ testRenderRequestCookiesMultiple = testCase "renderRequestCookies: multiple cook
             ]
     result <- renderRequestCookies newEnv (Just (RequestSquareCookies input))
     assertBool "has cookie header" (case result of [("Cookie", v)] -> ("sid=xyz" `isInfixOf` BS.unpack v) && ("uid=42" `isInfixOf` BS.unpack v); _ -> False)
+
+-- Cookie names used to go through Char8, which keeps only the low byte of
+-- each character; they are UTF-8 now, like the values.
+testRenderRequestCookiesUtf8Name :: TestTree
+testRenderRequestCookiesUtf8Name = testCase "renderRequestCookies: a non-Latin-1 name is UTF-8" $ do
+    let input = RhsDict $ HM.fromList [("caf\233\10003", [BEL.R "v"])]
+    result <- renderRequestCookies newEnv (Just (RequestSquareCookies input))
+    assertEqual "cookie header" [("Cookie", TE.encodeUtf8 "caf\233\10003=v")] result
+
+-- A header whose template renders to a non-string is sent as its JSON text
+-- (it used to hit an @error@ call).
+testBuildRequestNumericHeader :: TestTree
+testBuildRequestNumericHeader = testCase "buildRequest: a header rendering to a number is its JSON text" $ do
+    let env = newEnv { BEL.bindings = HM.fromList [("n", Aeson.Number 5)] }
+        ci = mkCallItem { ciRequestSpec = (ciRequestSpec mkCallItem) { rqHeaders = RhsDict (HM.fromList [("X-N", [BEL.L "n"])]) } }
+    req <- buildRequest Nothing env ci
+    assertEqual "X-N" (Just "5") (lookup "X-N" (HC.requestHeaders req))
 
 -- (auto) begins
 testRenderRequestQueryEncoded :: TestTree

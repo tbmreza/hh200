@@ -20,7 +20,7 @@ import           Data.Aeson (object, encode, (.=), eitherDecode, Value(..))
 import           Data.FileEmbed (embedDir, makeRelativeToProject)
 import           Data.List (intercalate)
 import qualified Data.HashMap.Strict as Map
-import           Data.Text (unpack)
+import           Data.Text (Text, unpack)
 import qualified Data.Text as T
 import           Network.HTTP.Types.Status (status404, status400, status409, status422, status500)
 import           Network.HTTP.Types (hContentType, methodGet, methodHead, status200)
@@ -50,10 +50,9 @@ import           Hh200.Runner (StartError (..), runPlan, startRun)
 -- POST /sig               Receives pause/resume/stop, forwards to UDS
 -- GET /*                  SvelteKit static SPA
 
-startServer :: String -> IO ()
-startServer portStr = do
+startServer :: Int -> IO ()
+startServer port = do
     isDev <- fmap (== Just "1") (lookupEnv "DEV")
-    let port = read portStr :: Int
     putStrLn $ "hh200 dashboard listening on http://localhost:" ++ show port
     scotty port (dashboardRoutes isDev)
 
@@ -77,9 +76,9 @@ dashboardRoutes isDev = do
                 Server.status status404
                 Server.json $ object ["error" .= unpack err]
             Right Nothing ->
-                Server.json $ object ["run" .= Null, "state" .= ("running" :: String)]
+                Server.json $ object ["run" .= Null, "state" .= ("running" :: Text)]
             Right (Just row) ->
-                Server.json $ object ["run" .= row, "state" .= ("running" :: String)]
+                Server.json $ object ["run" .= row, "state" .= ("running" :: Text)]
 
     Server.get "/api/runs/:runId" $ do
         conn <- liftIO initDb
@@ -120,7 +119,7 @@ dashboardRoutes isDev = do
                 case result of
                     Left StartConflict -> do
                         Server.status status409
-                        Server.json $ object ["error" .= ("a run is already in progress" :: String)]
+                        Server.json $ object ["error" .= ("a run is already in progress" :: Text)]
                     Left (StartRejected e) -> do
                         Server.status status422
                         Server.json $ object ["error" .= e]
@@ -135,7 +134,6 @@ dashboardRoutes isDev = do
 
         Server.json $ object ["ok" .= ((show body) :: String)]
 
-    -- Server.get "/sse" $ do
     Server.get "/api/sse" $ do
         Server.setHeader "Content-Type" "text/event-stream"
         Server.setHeader "Cache-Control" "no-cache"
@@ -145,7 +143,7 @@ dashboardRoutes isDev = do
                     [ "nested" .= (object ["inner" .= (1 :: Int)])
                     , "float" .= (1.5 :: Double)
                     , "array" .= ([1, 2, 3] :: [Int])
-                    , "string" .= ("hello" :: String)
+                    , "string" .= ("hello" :: Text)
                     , "bool" .= True
                     ]
                 frame = "data: " <> encode evt <> "\n\n"

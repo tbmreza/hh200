@@ -54,8 +54,6 @@ library:
   - Hh200.Types
   - Hh200.Validate
   - Hh200.Version
-  default-extensions:
-  - OverloadedStrings
   dependencies:
   - unix
   - stm

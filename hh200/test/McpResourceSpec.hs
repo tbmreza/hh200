@@ -52,11 +52,11 @@ driftTest = do
     assertBool "resource must contain at least 3 hhs examples" (length blocks >= 3)
 
     forM_ blocks $ \block -> do
-        res <- Scanner.analyze (snippet (T.unpack block))
+        res <- Scanner.analyze (snippet block)
         case res of
             Right _ -> pure ()
             Left err -> assertFailure $
-                "resource example failed to parse: " ++ err
+                "resource example failed to parse: " ++ T.unpack err
                 ++ "\n--- example ---\n" ++ T.unpack block
 
 smokeTest :: IO ()

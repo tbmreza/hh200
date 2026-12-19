@@ -31,7 +31,7 @@ spec = testGroup "Validate"
               assertEqual "code" ParseError (diagCode d)
               let SrcSpan (l, _) _ = diagSpan d
               assertEqual "line" 1 l
-              assertBool "message non-empty" (not (null (diagMessage d)))
+              assertBool "message non-empty" (not (T.null (diagMessage d)))
           _ -> assertFailure "expected exactly one parse diagnostic"
 
   , testCase "unbalanced braces reports a lexical error at the brace" $ do

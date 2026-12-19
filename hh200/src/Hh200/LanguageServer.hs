@@ -42,14 +42,15 @@ import           Language.LSP.Protocol.Types
   , type (|?)(..)
   )
 
-import           Control.Monad.IO.Class
+import           Control.Monad.IO.Class (MonadIO (liftIO))
 import qualified Data.Text as Text
 import           Data.Aeson hiding (defaultOptions, Null)
 import           Development.GitRev (gitHash)
 
 -- TCP
-import           Network.Socket
-import           System.IO
+import           Network.Socket ( accept, bind, listen, setSocketOption, socket, socketToHandle, tupleToHostAddress
+                               , Family (AF_INET), SockAddr (SockAddrInet), SocketOption (ReuseAddr), SocketType (Stream) )
+import           System.IO (BufferMode (NoBuffering), IOMode (ReadWriteMode), hClose, hSetBuffering)
 import           Control.Monad (void, forever)
 import           Colog.Core (LogAction (..), WithSeverity (..))
 
@@ -66,8 +67,7 @@ validate uri = do
     case mdoc of
         Nothing -> return []
         Just vf -> do
-            let content = Text.unpack (virtualFileText vf)
-            errs <- liftIO (Hh200.Scanner.diagnostics content)
+            errs <- liftIO (Hh200.Scanner.diagnostics (virtualFileText vf))
             return $ map toDiagnostic errs
 
 toDiagnostic :: Hh.Diagnostic -> Diagnostic
@@ -75,7 +75,7 @@ toDiagnostic d =
     let SrcSpan (sl, sc) (el, ec) = Hh.diagSpan d
         range = Range (Position (fromIntegral (sl - 1)) (fromIntegral (sc - 1)))
                       (Position (fromIntegral (el - 1)) (fromIntegral (ec - 1)))
-    in Diagnostic range (Just DiagnosticSeverity_Error) Nothing Nothing (Just "hh200") (Text.pack (Hh.diagMessage d)) Nothing Nothing Nothing
+    in Diagnostic range (Just DiagnosticSeverity_Error) Nothing Nothing (Just "hh200") (Hh.diagMessage d) Nothing Nothing Nothing
 
 validateAndPublish :: Uri -> LspM Config ()
 validateAndPublish uri = do
@@ -117,12 +117,12 @@ handlers = mconcat
         case mdoc of
             Nothing -> responder (Right (InL []))
             Just vf -> do
-                let content = Text.unpack (virtualFileText vf)
+                let content = virtualFileText vf
                 let Range (Position sl sc) (Position el ec) = range
                 let startPos = (fromIntegral sl + 1, fromIntegral sc + 1)
                 let endPos = (fromIntegral el + 1, fromIntegral ec + 1)
                 let updates = Hh200.Scanner.formatRange content (startPos, endPos)
-                let edits = [ TextEdit (Range (Position (fromIntegral r1 - 1) (fromIntegral c1 - 1)) (Position (fromIntegral r2 - 1) (fromIntegral c2 - 1))) (Text.pack txt) | ((r1, c1), (r2, c2), txt) <- updates ]
+                let edits = [ TextEdit (Range (Position (fromIntegral r1 - 1) (fromIntegral c1 - 1)) (Position (fromIntegral r2 - 1) (fromIntegral c2 - 1))) txt | ((r1, c1), (r2, c2), txt) <- updates ]
                 responder (Right (InL edits))
 
   , requestHandler SMethod_TextDocumentDefinition $ \req responder -> do
@@ -131,7 +131,7 @@ handlers = mconcat
         case mdoc of
             Nothing -> responder (Right (InR (InR Null)))
             Just vf -> do
-                res <- liftIO (Hh200.Scanner.analyze (snippet (Text.unpack (virtualFileText vf))))
+                res <- liftIO (Hh200.Scanner.analyze (snippet (virtualFileText vf)))
                 case res of
                     Left _ -> responder (Right (InR (InR Null)))
                     Right script ->
@@ -146,7 +146,7 @@ handlers = mconcat
         case mdoc of
             Nothing -> responder (Right (InL []))
             Just vf -> do
-                res <- liftIO (Hh200.Scanner.analyze (snippet (Text.unpack (virtualFileText vf))))
+                res <- liftIO (Hh200.Scanner.analyze (snippet (virtualFileText vf)))
                 case res of
                     Left _ -> responder (Right (InL []))
                     Right script ->

@@ -1,3 +1,4 @@
+{-# LANGUAGE OverloadedStrings #-}
 {-# LANGUAGE BangPatterns #-}
 {-# LANGUAGE NamedFieldPuns #-}
 {-# LANGUAGE ScopedTypeVariables #-}
@@ -31,7 +32,6 @@ module Hh200.Types
     , defaultScriptConfig
     , defaultDepsClause
     , defaultHostInfo
-    , show'
     , trimQuotes
     , expectUpper, expectUrl
     , showVerb
@@ -58,36 +58,37 @@ import           Data.Text (Text)
 import qualified Data.Text as Text
 import qualified Data.Text.Encoding as TE
 
-import           Network.HTTP.Types.Status
+import           Network.HTTP.Types.Status (Status (statusCode))
 
 import qualified BEL
 
 
-newtype UpperString = UpperString String
+newtype UpperString = UpperString Text
     deriving (Show, Eq)
 
--- | __Partial__: Asserts uppercase input.
-expectUpper :: String -> UpperString
-expectUpper s | all (`elem` ['A'..'Z']) s = UpperString s
-expectUpper _ = error "partial function expectUpper"
+-- | The input as an 'UpperString', if it's all uppercase ASCII letters.
+expectUpper :: Text -> Maybe UpperString
+expectUpper s | Text.all (`elem` ['A'..'Z']) s = Just (UpperString s)
+expectUpper _ = Nothing
 
-newtype UrlString = UrlString String
+newtype UrlString = UrlString Text
     deriving (Show, Eq)
 
-expectUrl :: String -> UrlString
+expectUrl :: Text -> UrlString
 expectUrl s = UrlString s
 
 -- | Script source as UTF-8 bytes. Build one from text with 'snippet'.
 newtype Snippet = Snippet L8.ByteString
 
 -- | A script given as text, encoded as UTF-8 so non-Latin-1 characters survive.
-snippet :: String -> Snippet
-snippet = Snippet . L8.fromStrict . TE.encodeUtf8 . Text.pack
+snippet :: Text -> Snippet
+snippet = Snippet . L8.fromStrict . TE.encodeUtf8
 
 -- Cookie is a native concept in BEL.
 newtype RhsDict = RhsDict (HM.HashMap Text [BEL.Part])
     deriving (Show, Eq)
 
+mtRhsDict :: RhsDict
 mtRhsDict = RhsDict HM.empty
 
 mtHM :: HM.HashMap k v
@@ -95,7 +96,7 @@ mtHM = HM.empty
 
 type Duration = Int
 
-newtype Subject = Subject String
+newtype Subject = Subject Text
     deriving (Show, Eq)
 
 type Binding = (Text, [BEL.Part])
@@ -133,22 +134,22 @@ data DiagCode = LexicalError | ParseError
 data Diagnostic = Diagnostic
   { diagSpan    :: SrcSpan
   , diagCode    :: DiagCode
-  , diagMessage :: String
-  , diagHint    :: String
+  , diagMessage :: Text
+  , diagHint    :: Text
   } deriving (Eq, Show)
 
 -- | Wire-format code name (matches the MCP @validate_script@ output).
-diagCodeText :: DiagCode -> String
+diagCodeText :: DiagCode -> Text
 diagCodeText LexicalError = "lexical_error"
 diagCodeText ParseError    = "parse_error"
 
 data TraceEvent
   = ScriptStart Int
-  | ItemStart String
-  | HttpError String
+  | ItemStart Text
+  | HttpError Text
   | HttpStatus Int
   | CapturesStart Int
-  | Captured String
+  | Captured Text
   | AssertsFailed
   | AssertsPassed
     deriving (Show, Eq)
@@ -176,7 +177,6 @@ mkCallItem = CallItem
   , ciRequestSpec = RequestSpec
     { rqMethod = "GET"
     , rqSquares = rqSquaresNothing
-    -- , rqUrl = "http://localhost:80"
     , rqUrl = LexedUrlFull "http://localhost:9999/echo"
     , rqHeaders = RhsDict HM.empty
     , rqBody = ""
@@ -188,24 +188,24 @@ data ScriptConfig = ScriptConfig
   { retries :: Int
   , maxDuration :: Maybe Duration
   , subjects :: Ls.NonEmpty Subject
-  -- , respectUrlInsecureHttp :: Maybe Bool  -- ??: ScriptConfig definition and its derivatives mean very little until some of them are used in one of Execution modes.
+  -- ??: ScriptConfig definition and its derivatives mean very little until some of them are used in one of Execution modes.
   , useTls :: Maybe Bool
   } deriving (Show, Eq)
 
 data DepsClause = DepsClause
-  { deps :: [String]
-  , itemName :: String
+  { deps :: [Text]
+  , itemName :: Text
   }
 
 data CallItem = CallItem
-  { ciDeps ::         [String]
-  , ciName ::         String
+  { ciDeps ::         [Text]
+  , ciName ::         Text
   , ciRequestSpec ::  RequestSpec
   , ciResponseSpec :: Maybe ResponseSpec
   } deriving (Show)
 
 data LexedUrl =
-    LexedUrlFull String
+    LexedUrlFull Text
   | LexedUrlSegments [BEL.Part]
     deriving (Show, Eq)
 
@@ -220,17 +220,17 @@ data RequestSquare =
     deriving (Show)
 
 data ResponseSquare =
-    ResponseSquareAsserts [String]
+    ResponseSquareAsserts [Text]
   | ResponseSquareCaptures RhsDict
     deriving (Show)
 
 data RequestSpec = RequestSpec
-  { rqMethod ::  String
+  { rqMethod ::  Text
   -- The request's square blocks, at most one of each kind.
   , rqSquares :: RequestSquares
   , rqUrl ::     LexedUrl
   , rqHeaders :: RhsDict
-  , rqBody ::    String
+  , rqBody ::    Text
   -- , rqDelay ::   Int  -- ??: think time default is 0. here vs at CallItem will be clear if/when implemented.
                          -- a CallItem that sleeps as a delay statement is also planned
   } deriving (Show)
@@ -271,17 +271,17 @@ data ResponseSpec = ResponseSpec
 
   -- Response and representation headers.
   , rpResponseHeaders :: RhsDict
-  , rpBody :: String
+  , rpBody :: Text
   }
   deriving (Show)
 
 -- Host computer info: /etc/resolv.conf, execution time,
 data HostInfo = HostInfo
   { hiHh200Conf ::   Maybe ScriptConfig
-  , hiHostname ::    Maybe String
-  , hiOs ::          Maybe String
-  , hiArch ::        Maybe String
-  , hiUptime ::      Maybe String
+  , hiHostname ::    Maybe Text
+  , hiOs ::          Maybe Text
+  , hiArch ::        Maybe Text
+  , hiUptime ::      Maybe Text
   } deriving (Show, Eq)
 
 data LeadKind = Normal | Debug | Non
@@ -295,15 +295,6 @@ data Lead = Lead
   , interpreterInfo :: (Env, Log)
   , echoScript ::      Maybe Script
   }
-
--- mkLead :: Lead
--- mkLead = Lead
---   { leadKind = Non
---   , firstFailing = Nothing
---   , hostInfo = defaultHostInfo
---   -- , interpreterInfo = (HM.empty, [])
---   , echoScript = Nothing
---   }
 
 data InternalError = OutOfBounds
                    | Todo
@@ -335,7 +326,7 @@ defaultHostInfo = HostInfo
   , hiUptime = Nothing
   }
 
-showVerb :: UpperString -> String
+showVerb :: UpperString -> Text
 showVerb (UpperString s) = s
 
 noNews :: Lead -> Bool
@@ -343,19 +334,19 @@ noNews (Lead { leadKind = Non }) = True
 noNews _ = False
 
 -- Pretty-print, with credential-bearing request headers redacted.
-present :: CallItem -> String
+present :: CallItem -> Text
 present cg =
     let rs = ciRequestSpec cg
-    -- in rqMethod rs ++ " " ++ lexedUrl rs  -- ??
-    in rqMethod rs ++ " "
-       ++ (showHeaders $ redactRhsDict $ rqHeaders rs)
-       ++ "\n" ++ (rqBody rs)
-       ++ (showResponse $ ciResponseSpec cg) ++ "\n"
+    -- in rqMethod rs <> " " <> lexedUrl rs  -- ??
+    in rqMethod rs <> " "
+       <> (showHeaders $ redactRhsDict $ rqHeaders rs)
+       <> "\n" <> (rqBody rs)
+       <> (showResponse $ ciResponseSpec cg) <> "\n"
 
-showHeaders :: RhsDict -> String
-showHeaders (RhsDict hm) = concatMap fmt $ sortBy (compare `on` fst) $ HM.toList hm
+showHeaders :: RhsDict -> Text
+showHeaders (RhsDict hm) = Text.concat $ map fmt $ sortBy (compare `on` fst) $ HM.toList hm
     where
-    fmt (k, v) = Text.unpack $ Text.cons '\n' k <> Text.pack (": " ++ unwords (map showPart v))
+    fmt (k, v) = Text.cons '\n' k <> ": " <> Text.unwords (map showPart v)
 
 -- | Header names whose values carry credentials and must not be printed or
 -- persisted. Matched case-insensitively.
@@ -377,14 +368,14 @@ redactRhsDict (RhsDict hm) = RhsDict (HM.mapWithKey redact hm)
         | isSensitiveHeader k = [BEL.R redactedValue]
         | otherwise           = v
 
-showPart :: BEL.Part -> String
-showPart (BEL.R t) = Text.unpack t
-showPart (BEL.L t) = Text.unpack t
+showPart :: BEL.Part -> Text
+showPart (BEL.R t) = t
+showPart (BEL.L t) = t
 
-showResponse :: Maybe ResponseSpec -> String
+showResponse :: Maybe ResponseSpec -> Text
 showResponse Nothing = ""
-showResponse (Just rs) = "\nHTTP " ++ (unwords $ map (show . statusCode) (rpStatuses rs))
-    ++ (showHeaders $ rpResponseHeaders rs)
+showResponse (Just rs) = "\nHTTP " <> (Text.unwords $ map (Text.pack . show . statusCode) (rpStatuses rs))
+    <> (showHeaders $ rpResponseHeaders rs)
 
 data Dat = Dat [(Text, Text, Text)]
     deriving (Show)
@@ -392,9 +383,8 @@ data Dat = Dat [(Text, Text, Text)]
 --------------------------------------------------------------------------------
 -- More lib than app code
 --------------------------------------------------------------------------------
-show' :: Text -> String
-show' t = trimQuotes $ show t
-
+-- | Strip one pair of surrounding double quotes. String, not Text: the
+-- lexer and parser work on Alex's String tokens.
 trimQuotes :: String -> String
 trimQuotes s =
   case s of

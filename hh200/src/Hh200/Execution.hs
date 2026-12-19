@@ -1,3 +1,4 @@
+{-# LANGUAGE OverloadedStrings #-}
 {-# LANGUAGE BangPatterns #-}
 {-# LANGUAGE ScopedTypeVariables #-}
 {-# LANGUAGE NamedFieldPuns #-}
@@ -33,41 +34,29 @@ module Hh200.Execution
   , renderKeepingType
   , unboundNames
   , describeHttpException
-  , reportError
+  , Reporter(..)
+  , newReporter
   ) where
 
--- import           System.IO (hPutStrLn, stderr, stdout, hClose, openFile, IOMode(..))
-import           System.IO (hPutStr, hFlush, stderr, hClose, openFile, IOMode(..))
-import           System.IO.Unsafe (unsafePerformIO)
-import           Control.Concurrent.MVar (MVar, newMVar, withMVar)
+import           System.IO (hFlush, stderr, hClose, openFile, IOMode(..))
+import           Control.Concurrent.MVar (newMVar, withMVar)
 import           System.Environment (lookupEnv)
-import           Debug.Trace (traceM)
 
--- import           Control.Concurrent
--- import           Control.Concurrent.STM
--- import           Control.Concurrent.QSemN
--- import           Control.Exception        (bracket, bracket_, try, SomeException, IOException)
 import           Control.Exception        (try, throwIO, Exception, IOException)
--- import           Control.Concurrent.Async (mapConcurrently, replicateConcurrently_)
 import           Control.Concurrent.STM (atomically, TVar, readTVar, writeTVar, TQueue, writeTQueue)
-import           Control.Monad.Reader
-import           Control.Monad.State
-import           Control.Monad.Trans.Maybe
--- import           Control.Monad.Trans.Except (runExceptT, ExceptT(..))
--- import           Control.Monad (foldM, forM, mzero, forever, void)
+import           Control.Monad.Reader (MonadIO (liftIO), MonadTrans (lift), MonadReader (ask))
+import           Control.Monad.State (MonadState (get, put), modify)
+import           Control.Monad.Trans.Maybe (MaybeT (runMaybeT))
 import           Control.Monad (foldM, forM, mzero)
--- import           Control.Monad (forM_, replicateM, replicateM_, when)
 import qualified Control.Monad.Trans.RWS.Strict as Tf
 
 import           Data.Traversable (for)
 import           Data.Char (isAlphaNum, isDigit, isSpace)
 import           Data.Either (partitionEithers)
--- import           Data.Maybe (fromMaybe)
 import           Data.Int (Int64)
 import           Data.Time.Clock.POSIX (getPOSIXTime)
 import qualified Data.Text.Encoding as TE
 import           Data.Text.Encoding.Error (lenientDecode)
--- import qualified Data.Text.Encoding.Error as TEE
 import qualified Data.ByteString.Lazy as BL
 import qualified Data.HashMap.Strict as HM
 import qualified Data.ByteString.Char8 as BS
@@ -76,14 +65,10 @@ import qualified Data.ByteString.Lazy.Char8 as L8
 import           Data.ByteString.Lazy (fromStrict)
 import qualified Data.Text as Text
 import           Data.Text (Text)
+import qualified Data.Text.IO as TIO
 import qualified Data.Aeson as Aeson (encode, decode, Value (..))
--- import           Data.Aeson (object, (.=))
--- import qualified Data.Aeson.Key as Key
 import qualified Data.Aeson.KeyMap as KeyMap
 import qualified Data.Vector as V
-
--- import           Control.Lens ((&), (?~))
--- import           Control.Lens.At (at)
 
 import qualified Network.HTTP.Client as HC ( method
                                            , secure
@@ -102,11 +87,9 @@ import qualified Network.HTTP.Client as HC ( method
                                            )
 import qualified Network.HTTP.Client.MultipartFormData as HCMP
 import           Network.HTTP.Client.MultipartFormData (partFileSource, formDataBody)
-import           Network.HTTP.Types.Status
+import           Network.HTTP.Types.Status (Status (statusCode), status200)
 import           Network.HTTP.Types.URI (urlEncode)
--- import           Network.HTTP.Types.Header (HeaderName, ResponseHeaders)
 import           Network.HTTP.Types.Header (HeaderName)
--- import           Network.HTTP.Simple (setRequestBodyFile, setRequestBody, setRequestBodyJSON)
 import           Network.HTTP.Simple (setRequestBody, setRequestBodyJSON)
 import qualified Network.HTTP.Client.Internal as HI
 
@@ -118,9 +101,6 @@ import qualified Network.TLS as TLS
 import           Hh200.Inputs (FilePolicy, defaultFilePolicy, ScriptInputError (..), readVarValue)
 import           Hh200.Database (CapturedRequest (..), RequestRow (..), RequestHeaderRow (..), RequestBodyRow (..))
 import           Hh200.Types
--- import           Hh200.Scanner (gatherHostInfo)
-
--- experimentalRequestBodyFile = setRequestBody . HI.RequestBodyIO . HC.streamFile
 
 -- Set request file body, or no-op if something unexpected happened.
 experimentalRequestBodyFile' :: FilePath -> HI.Request -> IO HI.Request
@@ -140,7 +120,7 @@ data BodyPart =
 
 -- | Thrown by 'courseFrom' when a response fails its assertions so callers can
 -- propagate a non-zero exit code.
-data AssertionFailure = AssertionFailure String
+data AssertionFailure = AssertionFailure Text
     deriving (Show)
 
 instance Exception AssertionFailure
@@ -158,7 +138,6 @@ bodyPartToPart (BodyPartText field val) = HCMP.partBS field (TE.encodeUtf8 val)
 
 applyBody :: HhRequestBody -> HI.Request -> IO HI.Request
 applyBody (RBMultipart parts) req =
-    -- formDataBody :: MonadIO m => [Part] -> Request -> m Request
     -- Add form data to the Request. This sets a new requestBody, adds a content-type request header and changes the method to POST.
 
     formDataBody (map bodyPartToPart parts) req
@@ -179,11 +158,6 @@ applyBody (RBRaw body contentType) req =
                , HC.requestBody = HC.RequestBodyBS body
                }
 
-
--- -- experimentalRequestBodyFile'' :: FilePath -> H.Request -> IO (Either IOException H.Request)
--- experimentalRequestBodyFile'' path req = runExceptT $ do
---   bytes <- ExceptT $ try @IOException (BS.readFile path)
---   pure $ setRequestBody (HI.RequestBodyBS bytes) req
 
 data SubsetResult =
     ASubsetOfB        -- A ⊆ B
@@ -264,28 +238,6 @@ expectHeadersOrMt ci =
 -- "writes" log as it runs, modifies environment "states" while doing IO.
 type ProcM = MaybeT (Tf.RWST RunCtx Log Env IO)
 
--- -- Mechanically, this is a corollary to http-client's defaultRequest.
--- --
--- -- "A default request value, a GET request of localhost/:80, with an empty
--- -- request body." - http-client hoogle
--- defaultCallItem :: CallItem
--- defaultCallItem = CallItem
---   { ciDeps = []
---   , ciName = "default"
---   , ciRequestSpec = RequestSpec
---     { rqMethod = "GET"
---     -- , rqUrl = "http://localhost:80"
---     , rqHeaders = RhsDict HM.empty
---     -- , rqConfigs = RhsDict HM.empty
---     , rqBody = ""
---     }
---   , ciResponseSpec = Nothing
---   }
-
--- headersToAeson :: [(HeaderName, BS.ByteString)] -> Aeson.Value
--- headersToAeson hdrs = Aeson.Object $ KeyMap.fromList $ 
---     map (\(k, v) -> (Key.fromText (Text.pack (BS.unpack (CaseInsensitive.original k))), Aeson.String (TE.decodeUtf8With TEE.lenientDecode v))) hdrs
-
 asBS :: Aeson.Value -> BS.ByteString
 asBS (Aeson.String t) = TE.encodeUtf8 t
 asBS v                = BL.toStrict (Aeson.encode v)
@@ -295,15 +247,21 @@ data CourierCtx = CourierCtx
   , courierCapture :: Maybe CaptureCtx
   , courierFiles   :: FilePolicy  -- ^ where @file,@/@base64-file,@ paths resolve
   , courierManager :: Http.Manager  -- ^ reused across iterations (connection pool)
+  , courierReporter :: Reporter  -- ^ shared by every courier of a run
   }
 
--- | The reader environment threaded through 'ProcM': the shared HTTP manager
--- plus, optionally, the per-run capture sink that persists requests.
+-- | The reader environment threaded through 'ProcM': the shared HTTP manager,
+-- optionally the per-run capture sink that persists requests, and where
+-- messages go.
 data RunCtx = RunCtx
-  { rcManager :: Http.Manager
-  , rcCapture :: Maybe CaptureCtx
-  , rcFiles   :: FilePolicy
+  { rcManager  :: Http.Manager
+  , rcCapture  :: Maybe CaptureCtx
+  , rcFiles    :: FilePolicy
+  , rcReporter :: Reporter
   }
+
+runCtxOf :: CourierCtx -> RunCtx
+runCtxOf ctx = RunCtx (courierManager ctx) (courierCapture ctx) (courierFiles ctx) (courierReporter ctx)
 
 -- | Everything a courier needs to record its requests: a shared queue drained
 -- by a single writer thread, the run id, this worker's id, and a shared
@@ -318,7 +276,7 @@ data CaptureCtx = CaptureCtx
 runScriptMWith :: CourierCtx -> Script -> Env -> IO ()
 runScriptMWith ctx script env = do
     let course :: ProcM CallItem = courseFrom (Just ctx) script
-    _undefined <- Tf.runRWST (runMaybeT course) (RunCtx (courierManager ctx) (courierCapture ctx) (courierFiles ctx)) env
+    _undefined <- Tf.runRWST (runMaybeT course) (runCtxOf ctx) env
     pure ()
 
 -- | Like 'runScriptMWith', but return the env after the last call item, which
@@ -328,14 +286,15 @@ runScriptMWith ctx script env = do
 runScriptFinalEnv :: CourierCtx -> Script -> Env -> IO Env
 runScriptFinalEnv ctx script env = do
     let course :: ProcM CallItem = courseFrom (Just ctx) script
-    (_, final, _) <- Tf.runRWST (runMaybeT course) (RunCtx (courierManager ctx) (courierCapture ctx) (courierFiles ctx)) env
+    (_, final, _) <- Tf.runRWST (runMaybeT course) (runCtxOf ctx) env
     pure final
 
 runScriptM :: Script -> Env -> IO ()
 runScriptM script env = do
     let course :: ProcM CallItem = courseFrom Nothing script
     mgr <- Http.newManager Http.defaultTlsOptions
-    _undefined <- Tf.runRWST (runMaybeT course) (RunCtx mgr Nothing defaultFilePolicy) env
+    reporter <- newReporter
+    _undefined <- Tf.runRWST (runMaybeT course) (RunCtx mgr Nothing defaultFilePolicy reporter) env
     pure ()
 
 specCapturesOrMt :: CallItem -> RhsDict
@@ -355,7 +314,7 @@ specCodesOr200 ci =
             [] -> [status200]
             expectCodes -> expectCodes
 
-specResponseBody :: CallItem -> String
+specResponseBody :: CallItem -> Text
 specResponseBody ci =
     case ciResponseSpec ci of
         Nothing -> ""
@@ -367,11 +326,8 @@ specAssertionsOrMt ci =
         Nothing -> []
         Just rp ->
             case rpSquares rp of
-                (_, Just (ResponseSquareAsserts d)) -> map Text.pack d
+                (_, Just (ResponseSquareAsserts d)) -> d
                 _ -> []
-
--- isHhFilePrefix :: Text -> Bool
--- isHhFilePrefix _ = False
 
 -- goal in order: multipartSq, rqUrl, test braced interpolation
 buildRequest :: Maybe CourierCtx -> Env -> CallItem -> IO Http.Request
@@ -383,8 +339,8 @@ buildRequest mcc env CallItem { ciRequestSpec = RequestSpec { rqMethod
     eHeaders <- renderRqHeaders
     eUrl <- renderRqUrl
 
-    initReq :: HI.Request <- HC.parseRequest eUrl
-    let req = initReq { HC.method = BS.pack rqMethod }
+    initReq :: HI.Request <- HC.parseRequest (Text.unpack eUrl)
+    let req = initReq { HC.method = TE.encodeUtf8 rqMethod }
 
     renderedForm <- renderRequestForm env formSq
     renderedCookies <- renderRequestCookies env cookiesSq
@@ -414,19 +370,19 @@ buildRequest mcc env CallItem { ciRequestSpec = RequestSpec { rqMethod
         let existingHdrs = HC.requestHeaders got
         pure $ got { HC.requestHeaders = existingHdrs ++ hs }
 
-    handleBody :: HI.Request -> String -> [(HeaderName, BS.ByteString)] -> IO HI.Request
+    handleBody :: HI.Request -> Text -> [(HeaderName, BS.ByteString)] -> IO HI.Request
     handleBody req renderedForm hs = do
-        bodyContent <- if null renderedForm
-            then TE.encodeUtf8 <$> renderBody env (Text.pack rqBody)
-            else pure (TE.encodeUtf8 (Text.pack renderedForm))
+        bodyContent <- if Text.null renderedForm
+            then TE.encodeUtf8 <$> renderBody env rqBody
+            else pure (TE.encodeUtf8 renderedForm)
         -- A body that is one template is JSON if its value is: the template
         -- itself only looks like JSON.
-        let bodyIsJson = case loneTemplate (Text.pack rqBody) of
+        let bodyIsJson = case loneTemplate rqBody of
                 Just _  -> maybe False (const True)
                                (Aeson.decode (BL.fromStrict bodyContent) :: Maybe Aeson.Value)
                 Nothing -> looksLikeJson rqBody
             contentType
-                | not (null renderedForm)   = "application/x-www-form-urlencoded"
+                | not (Text.null renderedForm) = "application/x-www-form-urlencoded"
                 | bodyIsJson                = "application/json"
                 | otherwise                 = "text/plain"
             userSetsContentType = any ((== "content-type") . CaseInsensitive.foldedCase . fst) hs
@@ -437,33 +393,33 @@ buildRequest mcc env CallItem { ciRequestSpec = RequestSpec { rqMethod
                    , HC.requestBody = HC.RequestBodyLBS (BL.fromStrict bodyContent)
                    }
 
-    looksLikeJson :: String -> Bool
-    looksLikeJson b = case dropWhile (`elem` (" \t\r\n" :: String)) b of
-        ('{':_) -> True
-        ('[':_) -> True
-        _       -> False
+    looksLikeJson :: Text -> Bool
+    looksLikeJson b = case Text.uncons (Text.dropWhile (`elem` (" \t\r\n" :: String)) b) of
+        Just ('{', _) -> True
+        Just ('[', _) -> True
+        _             -> False
 
-    renderRqUrl :: IO String
+    renderRqUrl :: IO Text
     renderRqUrl = do
         renderedQuery <- renderRequestQuery env querySq
         renderRequestUrlHelper rqUrl renderedQuery
 
-    renderRequestUrlHelper :: LexedUrl -> String -> IO String
+    renderRequestUrlHelper :: LexedUrl -> Text -> IO Text
     renderRequestUrlHelper (LexedUrlFull s) renderedQuery = pure $ case renderedQuery of
         "" -> s
-        qs -> s ++ "?" ++ qs
+        qs -> s <> "?" <> qs
     renderRequestUrlHelper (LexedUrlSegments urlParts) renderedQuery = do
         renderedUrlParts <- forM urlParts $ \part -> do
             rendered <- BEL.render env (Aeson.String "") [part]
             pure $ case rendered of
-                Aeson.String t -> Text.unpack t
-                v -> BS.unpack (BL.toStrict (Aeson.encode v))
+                Aeson.String t -> t
+                v -> jsonText v
         -- The parts are the template's literal and {{ }} pieces in order, not
         -- path segments, so they join with nothing.
-        let fullUrl = concat renderedUrlParts
+        let fullUrl = Text.concat renderedUrlParts
         pure $ case renderedQuery of
             "" -> fullUrl
-            qs -> fullUrl ++ "?" ++ qs
+            qs -> fullUrl <> "?" <> qs
 
     renderRqHeaders :: IO [(HeaderName, BS.ByteString)]
     renderRqHeaders = for (HM.toList dHeaders)
@@ -471,28 +427,10 @@ buildRequest mcc env CallItem { ciRequestSpec = RequestSpec { rqMethod
             e <- renderOrEmpty env v
             pure (asHeaderName k, TE.encodeUtf8 e))
 
-    -- -- renderRequestUrl :: BEL.Env -> LexedUrl -> String -> IO String
-    -- renderRequestUrl :: String -> IO String
-    -- renderRequestUrl renderedQuery = case rqUrl of
-    --     LexedUrlFull s -> pure $ case renderedQuery of
-    --         "" -> s
-    --         qs -> s ++ "?" ++ qs
-    --     LexedUrlSegments urlParts -> do
-    --         renderedUrlParts <- forM urlParts $ \part -> do
-    --             rendered <- BEL.render env (Aeson.String "") [part]
-    --             pure $ case rendered of
-    --                 Aeson.String t -> Text.unpack t
-    --                 v -> BS.unpack (BL.toStrict (Aeson.encode v))
-    --         let fullUrl = intercalate "/" renderedUrlParts
-    --         pure $ case renderedQuery of
-    --             "" -> fullUrl
-    --             qs -> fullUrl ++ "?" ++ qs
-
 -- Exceptions:  when running ProcM
 -- offline HttpExceptionRequest  -handling->  print
 -- http client lib internal error  -handling->  halt (graceful if free)
 courseFrom :: Maybe CourierCtx -> Script -> ProcM CallItem
--- courseFrom :: Script -> ProcM CallItem
 courseFrom mcc x = do
     lift $ Tf.tell [ScriptStart (length $ callItems x)]
     ctx <- ask
@@ -501,24 +439,22 @@ courseFrom mcc x = do
     where  -- goal in order: multipartSq, rqUrl, test braced interpolation
     -- ??: print offline HttpExceptionRequest to user right away (or otherwise).
     -- ??: handle multipart file not found
-    -- go :: RunCtx -> [CallItem] -> ProcM CallItem
     go _ [] = mzero
     go ctx (ci:rest) = do
-    -- go [] = mzero
         lift $ Tf.tell [ItemStart (ciName ci)]
 
         -- [Vars] and the unbound-variable check, before anything is sent.
         envBefore <- get
-        prepared <- liftIO $ prepareCallItem (rcFiles ctx) envBefore ci
+        prepared <- liftIO $ prepareCallItem (rcReporter ctx) (rcFiles ctx) envBefore ci
         env <- case prepared of
             Left msg -> liftIO $ do
-                reportError ("error: " ++ callItemLabel ci ++ ": " ++ msg)
+                reportError (rcReporter ctx) ("error: " <> callItemLabel ci <> ": " <> msg)
                 throwIO (ScriptInputError msg)
             Right e -> put e >> pure e
         reqOrThrow <- liftIO $ buildRequest mcc env ci
-        liftIO $ whenDebug ("request: " ++ BS.unpack (HC.method reqOrThrow)
-            ++ " " ++ Text.unpack (renderReqUrl reqOrThrow)
-            ++ "\n" ++ traceHeaders (HC.requestHeaders reqOrThrow))
+        liftIO $ reportDebug (rcReporter ctx) ("request: " <> TE.decodeUtf8With lenientDecode (HC.method reqOrThrow)
+            <> " " <> renderReqUrl reqOrThrow
+            <> "\n" <> traceHeaders (HC.requestHeaders reqOrThrow))
 
         eitherResp <- liftIO $ do
             t0 <- getPOSIXTime
@@ -530,13 +466,13 @@ courseFrom mcc x = do
             Left e -> do
                 -- https://hackage-content.haskell.org/package/http-client-0.7.19/docs/src/Network.HTTP.Client.Types.html#HttpException
 
-                lift $ Tf.tell [HttpError (show e)]
-                liftIO $ reportError ("error: " ++ callItemLabel ci ++ ": " ++ describeHttpException e
-                                      ++ "\n" ++ present ci)
+                lift $ Tf.tell [HttpError (Text.pack (show e))]
+                liftIO $ reportError (rcReporter ctx) ("error: " <> callItemLabel ci <> ": " <> describeHttpException e
+                                      <> "\n" <> present ci)
                 liftIO $ throwIO e
             Right gotResp -> do
-                liftIO $ whenDebug ("response: status=" ++ show (statusCode (Http.getStatus gotResp))
-                    ++ " body=" ++ take 1000 (L8.unpack (HC.responseBody gotResp)))
+                liftIO $ reportDebug (rcReporter ctx) ("response: status=" <> Text.pack (show (statusCode (Http.getStatus gotResp)))
+                    <> " body=" <> Text.take 1000 (TE.decodeUtf8With lenientDecode (BL.toStrict (HC.responseBody gotResp))))
                 let envWithResp = env { BEL.storedResponse = gotResp
                                       , BEL.storedRequest = reqOrThrow
                                       }
@@ -545,24 +481,24 @@ courseFrom mcc x = do
 
                 env' <- get
 
-                ok <- liftIO (userAssertions env' ci)
+                ok <- liftIO (userAssertions (rcReporter ctx) env' ci)
                 if not ok then do
-                    liftIO $ reportError (present ci)
+                    liftIO $ reportError (rcReporter ctx) (present ci)
                     liftIO (throwIO (AssertionFailure (ciName ci)))
                 else
                     go ctx rest
 
     -- Status code assertion first, then all other checks (headers, body, and
     -- expressions about the response).
-    userAssertions :: BEL.Env -> CallItem -> IO Bool
-    userAssertions env' ci = do
+    userAssertions :: Reporter -> BEL.Env -> CallItem -> IO Bool
+    userAssertions reporter env' ci = do
         let expectCodes = specCodesOr200 ci
             gotResp :: HC.Response L8.ByteString = BEL.storedResponse env'
             gotStatus = Http.getStatus gotResp
 
         if gotStatus `notElem` expectCodes then
-            failWith ("status=" ++ show gotStatus ++ ", expect=" ++ show
-                      expectCodes)
+            reportError reporter (Text.pack ("status=" ++ show gotStatus ++ ", expect=" ++ show
+                      expectCodes)) >> pure False
         else do
             -------------------------------------------------------------------
             -- Collect response headers checks. Can contain BEL parts.
@@ -588,7 +524,7 @@ courseFrom mcc x = do
             -- Default: assert subset of actual response body if it's json.
             -------------------------------------------------------------------
 
-            let expectRespBody :: L8.ByteString = BL.fromStrict (TE.encodeUtf8 (Text.pack (specResponseBody ci)))
+            let expectRespBody :: L8.ByteString = BL.fromStrict (TE.encodeUtf8 (specResponseBody ci))
             let gotRespBody :: L8.ByteString = HC.responseBody gotResp
             let completeCheckedJsonBody =
                     let expectedBs = BL.toStrict expectRespBody
@@ -650,9 +586,9 @@ renderKeepingType env parts = case filter (not . blank) parts of
 -- entry can use external variables and earlier captures but not a sibling
 -- entry (a block has no defined order). An entry rendering to @file,PATH@ or
 -- @base64-file,PATH@ reads that file under the 'FilePolicy'.
-prepareCallItem :: FilePolicy -> BEL.Env -> CallItem -> IO (Either String BEL.Env)
-prepareCallItem policy env ci = do
-    whenDebug ("external vars: " ++ summarizeBindings (BEL.bindings env))
+prepareCallItem :: Reporter -> FilePolicy -> BEL.Env -> CallItem -> IO (Either Text BEL.Env)
+prepareCallItem reporter policy env ci = do
+    reportDebug reporter ("external vars: " <> summarizeBindings (BEL.bindings env))
     let varsDict = case sqVars (rqSquares (ciRequestSpec ci)) of
             Just (RequestSquareVars (RhsDict d)) -> d
             _ -> HM.empty
@@ -662,18 +598,18 @@ prepareCallItem policy env ci = do
         value <- case rendered of
             Aeson.String t -> readVarValue policy t
             other -> pure (Right other)
-        pure $ either (\e -> Left ("[Vars] " ++ Text.unpack name ++ ": " ++ e)) (\v -> Right (name, v)) value
+        pure $ either (\e -> Left ("[Vars] " <> name <> ": " <> e)) (\v -> Right (name, v)) value
     let (errs, bound) = partitionEithers results
         env' = env { BEL.bindings = HM.union (HM.fromList bound) (BEL.bindings env) }
         unbound = unboundInVars ++ unboundNames env' ci
-    whenDebug ("after [Vars]: " ++ summarizeBindings (BEL.bindings env'))
+    reportDebug reporter ("after [Vars]: " <> summarizeBindings (BEL.bindings env'))
     pure $ case (errs, unbound) of
         (e : _, _) -> Left e
         ([], []) -> Right env'
         ([], names) -> Left $
-            "unbound variable" ++ (if length names > 1 then "s " else " ")
-            ++ intercalate ", " (map (\n -> "{{" ++ Text.unpack n ++ "}}") (dedupe names))
-            ++ "; bind with --var NAME=VALUE, HH200_VAR_NAME, [Vars] or [Captures]"
+            "unbound variable" <> (if length names > 1 then "s " else " ")
+            <> Text.intercalate ", " (map (\n -> "{{" <> n <> "}}") (dedupe names))
+            <> "; bind with --var NAME=VALUE, HH200_VAR_NAME, [Vars] or [Captures]"
   where
     dedupe = foldr (\x acc -> if x `elem` acc then acc else x : acc) []
 
@@ -701,7 +637,7 @@ unboundNames env CallItem { ciRequestSpec = rs } =
         RequestSquareConfigs d -> d
         RequestSquareVars d -> d
     dictParts (RhsDict d) = concat (HM.elems d)
-    bodyParts = map BEL.L (templates (Text.pack (rqBody rs)))
+    bodyParts = map BEL.L (templates (rqBody rs))
     templates t = case Text.breakOn "{{" t of
         (_, rest) | Text.null rest -> []
         (_, rest) -> case Text.breakOn "}}" (Text.drop 2 rest) of
@@ -723,40 +659,55 @@ unboundIn env parts =
         Nothing -> False
 
 -- | A short name for a call item in error messages.
-callItemLabel :: CallItem -> String
+callItemLabel :: CallItem -> Text
 callItemLabel ci
-    | not (null (ciName ci)) = ciName ci
-    | otherwise = rqMethod rs ++ " " ++ url
+    | not (Text.null (ciName ci)) = ciName ci
+    | otherwise = rqMethod rs <> " " <> url
   where
     rs = ciRequestSpec ci
     url = case rqUrl rs of
         LexedUrlFull s -> s
-        LexedUrlSegments ps -> concatMap urlPart ps
-    urlPart (BEL.R t) = Text.unpack t
-    urlPart (BEL.L t) = "{{" ++ Text.unpack t ++ "}}"
+        LexedUrlSegments ps -> Text.concat (map urlPart ps)
+    urlPart (BEL.R t) = t
+    urlPart (BEL.L t) = "{{" <> t <> "}}"
 
-failWith :: String -> IO Bool
-failWith msg = reportError msg >> pure False
+-- | Where a run's messages go. Create one per run with 'newReporter' and share
+-- it among the run's couriers.
+data Reporter = Reporter
+  { reportError :: Text -> IO ()
+    -- ^ Write a message and a newline to stderr in one piece. Every VU reports
+    -- from its own thread: without the shared lock, messages written at once
+    -- interleave (character by character on an unbuffered stderr), and the VUs
+    -- queue on the handle long enough that a timed run can end before they
+    -- report failing. The CLI line-buffers stderr so a message costs a write
+    -- per line, not per character.
+  , reportDebug :: Text -> IO ()
+    -- ^ A @[hh200]@ debug line on stderr, only when @HH200_DEBUG@ is set.
+    -- Purely a diagnostic aid (e.g. verifying a Resend email run); normal runs
+    -- stay quiet.
+  }
 
--- | Write a message and a newline to stderr in one piece. Every VU reports
--- from its own thread: without the lock, messages written at once interleave
--- (character by character on an unbuffered stderr), and the VUs queue on the
--- handle long enough that a timed run can end before they report failing.
--- The CLI line-buffers stderr so a message costs a write per line, not per
--- character.
-reportError :: String -> IO ()
-reportError msg = withMVar stderrLock $ \() -> hPutStr stderr (msg ++ "\n") >> hFlush stderr
-
-stderrLock :: MVar ()
-stderrLock = unsafePerformIO (newMVar ())
-{-# NOINLINE stderrLock #-}
+newReporter :: IO Reporter
+newReporter = do
+    lock <- newMVar ()
+    debug <- lookupEnv "HH200_DEBUG"
+    let line msg = withMVar lock $ \() -> TIO.hPutStr stderr (msg <> "\n") >> hFlush stderr
+    pure Reporter
+        { reportError = line
+        , reportDebug = case debug of
+            Just _  -> \msg -> line ("[hh200] " <> msg)
+            Nothing -> \_ -> pure ()
+        }
 
 -- | One line saying why a request got no response (connection refused,
 -- timeout, bad URL, ...), for the user rather than for a debugger.
-describeHttpException :: Http.HttpException -> String
-describeHttpException (HCE.InvalidUrlException url reason) =
+describeHttpException :: Http.HttpException -> Text
+describeHttpException = Text.pack . describeHttpExceptionString
+
+describeHttpExceptionString :: Http.HttpException -> String
+describeHttpExceptionString (HCE.InvalidUrlException url reason) =
     "invalid URL " ++ show url ++ ": " ++ reason
-describeHttpException (HCE.HttpExceptionRequest _ content) = case content of
+describeHttpExceptionString (HCE.HttpExceptionRequest _ content) = case content of
     HCE.ConnectionFailure e -> "connection failed: " ++ displayException e
     HCE.ConnectionTimeout   -> "connection timed out"
     HCE.ResponseTimeout     -> "no response before the timeout"
@@ -786,65 +737,38 @@ describeTlsError e = case e of
     TLS.Error_Packet_Parsing _       -> "the server did not answer with TLS (is it plain HTTP?)"
     other                            -> show other
 
--- | Print a debug line to stderr, but only when @HH200_DEBUG@ is set. Purely a
--- diagnostic aid (e.g. verifying a Resend email run); normal runs stay quiet.
-whenDebug :: String -> IO ()
-whenDebug msg = do
-    mDbg <- lookupEnv "HH200_DEBUG"
-    case mDbg of
-        Just _  -> traceM ("[hh200] " ++ msg)
-        Nothing -> pure ()
-
 -- | Render an env's bindings as @NAME=value@ lines. Short values (secrets,
 -- tokens, capture ids) print in full; anything longer than 80 chars — a base64
 -- attachment, say — is summarized with a length so we don't dump megabytes.
-summarizeBindings :: HM.HashMap Text Aeson.Value -> String
-summarizeBindings = unlines . map fmt . HM.toList
+summarizeBindings :: HM.HashMap Text Aeson.Value -> Text
+summarizeBindings = Text.unlines . map fmt . HM.toList
   where
-    fmt (k, v) = Text.unpack k ++ "=" ++ summarizeValue v
+    fmt (k, v) = k <> "=" <> summarizeValue v
 
-summarizeValue :: Aeson.Value -> String
+summarizeValue :: Aeson.Value -> Text
 summarizeValue (Aeson.String s)
-    | Text.length s > 80 = Text.unpack (Text.take 40 s) ++ "…<len " ++ show (Text.length s) ++ ">"
-    | otherwise          = Text.unpack s
-summarizeValue v = BS.unpack (BL.toStrict (Aeson.encode v))
+    | Text.length s > 80 = Text.take 40 s <> "…<len " <> Text.pack (show (Text.length s)) <> ">"
+    | otherwise          = s
+summarizeValue v = jsonText v
 
 -- | Render request headers as @Name: value@ lines, values in full.
-traceHeaders :: [(HeaderName, BS.ByteString)] -> String
-traceHeaders = unlines . map fmt
+traceHeaders :: [(HeaderName, BS.ByteString)] -> Text
+traceHeaders = Text.unlines . map fmt
   where
-    fmt (k, v) = BS.unpack (CaseInsensitive.original k) ++ ": " ++ BS.unpack v
+    fmt (k, v) = lenient (CaseInsensitive.original k) <> ": " <> lenient v
+    lenient = TE.decodeUtf8With lenientDecode
 
-
--- triggerEmergencyShutdown :: TVar Bool -> IO ()
--- triggerEmergencyShutdown flag = do
---     putStrLn "🚨 EMERGENCY SHUTDOWN TRIGGERED"
---     atomically $ writeTVar flag True
 
 asHeaderName :: Text -> HeaderName
 asHeaderName t = CaseInsensitive.mk (TE.encodeUtf8 t)
 
-
--- renderRhsDict :: BEL.Env -> RhsDict -> IO [(HeaderName, BS.ByteString)]
--- renderRhsDict env (RhsDict dict) = do
---     results <- HM.traverseWithKey (renderHeader env) dict
---     let toByteStringPairs = map (\(k, v) -> (CaseInsensitive.mk (TE.encodeUtf8 k), v))
---     pure $ toByteStringPairs $ HM.toList results
---
---     where
---     renderHeader :: BEL.Env -> Text -> [BEL.Part] -> IO BS.ByteString
---     renderHeader env _ parts = do
---         val <- BEL.render env (Aeson.String "") parts
---         pure $ case val of
---             Aeson.String s -> TE.encodeUtf8 s
---             _ -> TE.encodeUtf8 (Text.pack $ show val)
 
 renderOrEmpty :: BEL.Env -> [BEL.Part] -> IO Text
 renderOrEmpty env parts = do
     av <- BEL.render env (Aeson.String "") parts
     pure $ case av of
         Aeson.String s -> s
-        _ -> error "shouldn't have happened"
+        v -> jsonText v
 
 -- | Render expected response headers.
 renderHeadersMap :: BEL.Env -> RhsDict
@@ -857,7 +781,7 @@ renderHeadersMap env (RhsDict expectHeaders) =
           HM.empty
           (HM.toList expectHeaders)
 
-renderRequestQuery :: BEL.Env -> Maybe RequestSquare -> IO String
+renderRequestQuery :: BEL.Env -> Maybe RequestSquare -> IO Text
 renderRequestQuery _ Nothing = pure ""
 renderRequestQuery env' (Just (RequestSquareQuery (RhsDict qp))) = do
     pairs <- forM (HM.toList qp) $ \ (k, parts) -> do
@@ -866,11 +790,12 @@ renderRequestQuery env' (Just (RequestSquareQuery (RhsDict qp))) = do
         let bsValue = case rendered of
                 Aeson.String t -> TE.encodeUtf8 t
                 v -> BL.toStrict (Aeson.encode v)
-        pure $ BS.unpack (urlEncode True (TE.encodeUtf8 k) <> "=" <> urlEncode True bsValue)
-    pure $ intercalate "&" pairs
+        -- urlEncode leaves only ASCII, so the bytes decode as they are.
+        pure $ TE.decodeLatin1 (urlEncode True (TE.encodeUtf8 k) <> "=" <> urlEncode True bsValue)
+    pure $ Text.intercalate "&" pairs
 renderRequestQuery _ _ = pure ""
 
-renderRequestForm :: BEL.Env -> Maybe RequestSquare -> IO String
+renderRequestForm :: BEL.Env -> Maybe RequestSquare -> IO Text
 renderRequestForm _ Nothing = pure ""
 renderRequestForm env' (Just (RequestSquareForm (RhsDict formFields))) = do
     pairs <- forM (HM.toList formFields) $ \ (k, parts) -> do
@@ -878,8 +803,9 @@ renderRequestForm env' (Just (RequestSquareForm (RhsDict formFields))) = do
         let bsValue = case rendered of
                 Aeson.String t -> TE.encodeUtf8 t
                 v -> BL.toStrict (Aeson.encode v)
-        pure $ BS.unpack (urlEncode True (TE.encodeUtf8 k) <> "=" <> urlEncode True bsValue)
-    pure $ intercalate "&" pairs
+        -- urlEncode leaves only ASCII, so the bytes decode as they are.
+        pure $ TE.decodeLatin1 (urlEncode True (TE.encodeUtf8 k) <> "=" <> urlEncode True bsValue)
+    pure $ Text.intercalate "&" pairs
 renderRequestForm _ _ = pure ""
 
 renderRequestCookies :: BEL.Env -> Maybe RequestSquare -> IO [(HeaderName, BS.ByteString)]
@@ -890,8 +816,8 @@ renderRequestCookies env' (Just (RequestSquareCookies (RhsDict ck))) = do
         let bsValue = case rendered of
                 Aeson.String t -> TE.encodeUtf8 t
                 v -> BL.toStrict (Aeson.encode v)
-        pure (Text.unpack k ++ "=" ++ BS.unpack bsValue)
-    let cookieHeader = BS.pack $ intercalate "; " pairs
+        pure (TE.encodeUtf8 k <> "=" <> bsValue)
+    let cookieHeader = BS.intercalate "; " pairs
     pure [(CaseInsensitive.mk "Cookie", cookieHeader)]
 renderRequestCookies _ _ = pure []
 
@@ -988,11 +914,6 @@ stringStateAfter st t = fst (Text.foldl' step (st, False) t)
 --------------------------------------------------------------------------------
 -- More lib than app code
 --------------------------------------------------------------------------------
-intercalate :: String -> [String] -> String
-intercalate _ [] = ""
-intercalate _ [x] = x
-intercalate sep (x:xs) = x ++ sep ++ intercalate sep xs
-
 foldlWithKeyM' :: (Monad m) => (a -> k -> v -> m a)
                             -> a
                             -> HM.HashMap k v

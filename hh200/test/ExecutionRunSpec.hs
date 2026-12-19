@@ -9,7 +9,7 @@
 -- @Debug.Trace@ calls around 'jsonSubset') cannot silently change verdicts.
 module ExecutionRunSpec (spec) where
 
-import           Data.List (isInfixOf, isPrefixOf)
+import           Data.List (isInfixOf)
 import           Control.Exception (SomeException, bracket, fromException, try)
 import           Data.Aeson (Value (..), decode, object, (.=))
 import qualified Data.Aeson.KeyMap as KeyMap
@@ -28,7 +28,7 @@ import           Test.Tasty
 import           Test.Tasty.HUnit
 import qualified Web.Scotty as S
 
-import           Hh200.Execution (AssertionFailure (..), CourierCtx (..), describeHttpException, runScriptM, runScriptMWith)
+import           Hh200.Execution (AssertionFailure (..), CourierCtx (..), describeHttpException, newReporter, runScriptM, runScriptMWith)
 import qualified Hh200.Http as Http
 import           Control.Concurrent (forkIO, killThread)
 import           Control.Monad (forever)
@@ -108,9 +108,9 @@ runOn src = do
     app <- S.scottyApp fixtureApp
     testWithApplication (pure app) $ \port -> do
         let rendered = replaceStr "PORT" (show port) src
-        parsed <- analyze (snippet rendered)
+        parsed <- analyze (snippet (Text.pack rendered))
         case parsed of
-            Left err -> assertFailure ("fixture script does not parse: " ++ err ++ "\n" ++ rendered)
+            Left err -> assertFailure ("fixture script does not parse: " ++ Text.unpack err ++ "\n" ++ rendered)
                         >> pure (Other "unparsed")
             Right script -> do
                 classify script
@@ -171,14 +171,16 @@ runTls :: Http.TlsOptions -> String -> String -> IO (Outcome, String)
 runTls opts cert src =
     withTlsServer cert $ \port -> do
         parsed <- analyze (Snippet (L8.pack (replaceStr "PORT" (show port) src)))
-        script <- either (\e -> assertFailure e >> undefined) pure parsed
+        script <- either (\e -> assertFailure (Text.unpack e) >> undefined) pure parsed
         mgr <- Http.newManager opts
+        reporter <- newReporter
         let ctx = CourierCtx { courierName = "t", courierCapture = Nothing
-                             , courierFiles = defaultFilePolicy, courierManager = mgr }
+                             , courierFiles = defaultFilePolicy, courierManager = mgr
+                             , courierReporter = reporter }
         r <- try (runScriptMWith ctx script newEnv)
         pure $ case r of
             Right () -> (Ok, "")
-            Left e | Just (he :: HC.HttpException) <- fromException e -> (HttpErr, describeHttpException he)
+            Left e | Just (he :: HC.HttpException) <- fromException e -> (HttpErr, Text.unpack (describeHttpException he))
                    | otherwise -> (Other (show e), show e)
 
 tlsTests :: TestTree
@@ -207,8 +209,8 @@ tlsTests = testGroup "tls"
       missing <- Http.loadCaStore (tlsFixture "nope.pem")
       notPem <- Http.loadCaStore (tlsFixture "README.md")
       ok <- Http.loadCaStore (tlsFixture "ca.pem")
-      assertBool "missing file" (either ("nope.pem" `isInfixOf`) (const False) missing)
-      assertBool "not PEM" (either ("README.md" `isInfixOf`) (const False) notPem)
+      assertBool "missing file" (either ("nope.pem" `Text.isInfixOf`) (const False) missing)
+      assertBool "not PEM" (either ("README.md" `Text.isInfixOf`) (const False) notPem)
       assertBool "ca.pem loads" (either (const False) (const True) ok)
   , testCase "a bad --cacert fails each manager a factory makes, not the factory" $ do
       newMgr <- Http.managerFactory Http.defaultTlsOptions { Http.tlsCaCerts = [tlsFixture "nope.pem"] }
@@ -236,7 +238,7 @@ runFileOn src = do
         parsed <- analyze path
         removeFile path
         case parsed of
-            Left err -> assertFailure ("fixture script does not parse: " ++ err) >> pure (Other "unparsed")
+            Left err -> assertFailure ("fixture script does not parse: " ++ Text.unpack err) >> pure (Other "unparsed")
             Right script -> classify script
 
 expect :: Outcome -> String -> String -> TestTree
@@ -312,12 +314,12 @@ spec = testGroup "Execution (end-to-end verdicts)"
       , testCase "https:// speaks TLS: against a plain-HTTP server it is a TLS error" $ do
           plainHttpServer $ \port -> do
               parsed <- analyze (Snippet (L8.pack ("GET https://127.0.0.1:" ++ show port ++ "/json\nHTTP 200\n")))
-              script <- either (\e -> assertFailure e >> undefined) pure parsed
+              script <- either (\e -> assertFailure (Text.unpack e) >> undefined) pure parsed
               r <- try (runScriptM script newEnv)
               case r of
                   Left (e :: HC.HttpException) ->
                       assertBool ("a TLS failure, got: " ++ show e)
-                          ("TLS: " `isPrefixOf` describeHttpException e)
+                          ("TLS: " `Text.isPrefixOf` describeHttpException e)
                   Right () -> assertFailure "a plain-HTTP server answered an https:// request"
       ]
   ]
@@ -352,13 +354,14 @@ runWith inputs src = do
     app <- S.scottyApp fixtureApp
     testWithApplication (pure app) $ \port -> do
         let rendered = replaceStr "PORT" (show port) src
-        parsed <- analyze (snippet rendered)
+        parsed <- analyze (snippet (Text.pack rendered))
         case parsed of
-            Left err -> assertFailure ("fixture script does not parse: " ++ err ++ "\n" ++ rendered)
+            Left err -> assertFailure ("fixture script does not parse: " ++ Text.unpack err ++ "\n" ++ rendered)
                         >> pure (Other "unparsed")
             Right script -> do
                 mgr <- Http.newManager (riTls inputs)
-                let ctx = CourierCtx { courierName = "t", courierCapture = Nothing, courierFiles = riFiles inputs, courierManager = mgr }
+                reporter <- newReporter
+                let ctx = CourierCtx { courierName = "t", courierCapture = Nothing, courierFiles = riFiles inputs, courierManager = mgr, courierReporter = reporter }
                 classifyWith (\s -> runScriptMWith ctx s (seedEnv inputs)) script
 
 inputsAt :: FilePath -> RunInputs
@@ -459,16 +462,17 @@ runCurlWith :: (FilePath -> RunInputs) -> String -> String -> IO Outcome
 runCurlWith mkInputs snip expectBody = withFixtureDir $ \dir -> do
     app <- S.scottyApp fixtureApp
     testWithApplication (pure app) $ \port ->
-        case curlToScript (replaceStr "PORT" (show port) snip) of
+        case curlToScript (Text.pack (replaceStr "PORT" (show port) snip)) of
             Left d -> assertFailure ("snippet refused: " ++ show d) >> pure (Other "refused")
             Right (script, _) -> do
                 let inputs = mkInputs dir
                     expecting ci = ci { ciResponseSpec = Just ResponseSpec
                         { rpStatuses = [status200], rpSquares = rpSquaresNothing
-                        , rpResponseHeaders = mtRhsDict, rpBody = expectBody } }
+                        , rpResponseHeaders = mtRhsDict, rpBody = Text.pack expectBody } }
                     script' = script { callItems = map expecting (callItems script) }
                 mgr <- Http.newManager (riTls inputs)
-                let ctx = CourierCtx { courierName = "t", courierCapture = Nothing, courierFiles = riFiles inputs, courierManager = mgr }
+                reporter <- newReporter
+                let ctx = CourierCtx { courierName = "t", courierCapture = Nothing, courierFiles = riFiles inputs, courierManager = mgr, courierReporter = reporter }
                 classifyWith (\s -> runScriptMWith ctx s (seedEnv inputs)) script'
 
 phase2Tests :: TestTree

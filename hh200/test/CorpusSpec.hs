@@ -6,6 +6,7 @@
 -- that leave published examples broken.
 module CorpusSpec (spec) where
 
+import qualified Data.Text as Text
 import           Control.Monad (filterM, forM)
 import           Data.List (isPrefixOf, isSuffixOf, sort)
 import qualified Data.ByteString.Lazy.Char8 as L8
@@ -51,10 +52,10 @@ grammarDocTests = do
 
 assertParses :: String -> String -> Assertion
 assertParses label src = do
-    r <- analyze (snippet src)
+    r <- analyze (snippet (Text.pack src))
     case r of
         Right _  -> pure ()
-        Left err -> assertFailure (label ++ " does not parse: " ++ err ++ "\n---\n" ++ src)
+        Left err -> assertFailure (label ++ " does not parse: " ++ Text.unpack err ++ "\n---\n" ++ src)
 
 -- | Fenced blocks opened with exactly @```hhs@.
 hhsBlocks :: [String] -> [String]

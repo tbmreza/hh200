@@ -1,3 +1,4 @@
+{-# LANGUAGE OverloadedStrings #-}
 -- | Validation of an inline @.hhs@ script for the MCP @validate_script@ tool.
 --
 -- Thin wrapper over 'Hh200.Scanner.parseWithDiagnostics'. Runs only the lexer
@@ -13,7 +14,6 @@ module Hh200.Validate
   ) where
 
 import           Data.Text (Text)
-import qualified Data.Text as T
 
 import           Hh200.Scanner (parseWithDiagnostics)
 import           Hh200.Types (DiagCode (..), Diagnostic (..), diagCodeText, Script)
@@ -21,4 +21,4 @@ import           Hh200.Types (DiagCode (..), Diagnostic (..), diagCodeText, Scri
 -- | Lex and parse an inline script, returning structured diagnostics for the
 -- first failure. Pure apart from the vestigial @IO@ the parser still lives in.
 validateScript :: Text -> IO (Either [Diagnostic] Script)
-validateScript = parseWithDiagnostics . T.unpack
+validateScript = parseWithDiagnostics
