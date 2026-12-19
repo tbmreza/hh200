@@ -287,7 +287,7 @@ parseActual bs =
         headLines = map C8.unpack (splitOnBytes "\r\n" headPart)
         (reqLine, hdrLines) = case headLines of (r:hs) -> (r, hs); [] -> ("", [])
         (m, t) = case words reqLine of (m':t':_) -> (m', t'); _ -> ("", "")
-    in HttpRequest m t (map parseHeader hdrLines) bodyPart
+    in HttpRequest m t (map parseHeader hdrLines) (C8.drop 4 bodyPart)
 
 parseHeader :: String -> (String, String)
 parseHeader line =
@@ -330,4 +330,4 @@ breakOn needle hay = go hay
 splitOnBytes :: C8.ByteString -> C8.ByteString -> [C8.ByteString]
 splitOnBytes delim bs =
     let (a, b) = C8.breakSubstring delim bs
-    in if C8.null b then [a] else a : splitOnBytes delim b
+    in if C8.null b then [a] else a : splitOnBytes delim (C8.drop (C8.length delim) b)
