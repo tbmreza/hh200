@@ -12,6 +12,11 @@ syn case ignore
 " Comments
 syn match hh200Comment "#.*$"
 
+" Text bodies: ``` fence lines around raw text, or `text` on one line. Defined
+" after comments so a # inside is text, and the fence last so it beats `text`.
+syn match hh200TextBody "`[^`]*`"
+syn region hh200TextBody start=+^\s*```\s*$+ end=+^\s*```\s*$+ keepend
+
 " Methods
 syn keyword hh200Method GET POST PUT DELETE PATCH OPTIONS HEAD TRACE CONNECT
 
@@ -55,5 +60,6 @@ hi def link hh200Number Number
 hi def link hh200Identifier Identifier
 hi def link hh200Delimiter Delimiter
 hi def link hh200JsonPath Special
+hi def link hh200TextBody String
 
 let b:current_syntax = "hh200"

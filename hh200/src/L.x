@@ -25,6 +25,10 @@ tokens :-
   | [Cc][Oo][Nn][Nn][Ee][Cc][Tt]  { afterMethod }
 
     \{       { tokBraceEnclosed }
+    \`\`\`   { tokFencedText }
+    -- A one-line text body, @`a=1`@, sent without a newline. "```" is longer
+    -- than "``", so a fence still wins.
+    \` [$printable # \`]* \`  { tokInlineText }
     \}       { tok (\p _ -> BRACE_CLS p) }
     \(       { tok (\p _ -> PAREN_OPN p) }
     \)       { tok (\p _ -> PAREN_CLS p) }
@@ -107,6 +111,67 @@ scanBalanced n inStr (c:cs) acc
       '}' -> scanBalanced (n-1) False cs (c:acc)
       '"' -> scanBalanced n     True  cs (c:acc)
       _   -> scanBalanced n     False cs (c:acc)
+
+-- | A text body between two fence lines, as in Hurl:
+--
+-- > PUT http://example.com/upload
+-- > ```
+-- > data on stdin
+-- > ```
+--
+-- The lines between the fences are the body, byte for byte, each with its own
+-- line ending, so the body above is @"data on stdin\n"@. The fences must stand
+-- alone on their lines (trailing spaces aside). The token keeps the length of
+-- its source, fences included, for 'Hh200.Scanner.tokenSpan'.
+tokFencedText :: AlexInput -> Int -> Alex Token
+tokFencedText (p, _, _, s) len = do
+    let afterOpen = drop len s
+        (openRest, fromEol) = break (`elem` eolChars) afterOpen
+    if any (`notElem` blankChars) openRest
+        then pure (LEX_ERROR p "a ``` text body starts on the line after the fence")
+        else case fencedLines (dropEol fromEol) of
+            Nothing -> pure (LEX_ERROR p "unterminated ``` text body (no closing ``` line)")
+            Just (body, rest) -> do
+                let consumed = take (length s - length rest) s
+                alexSetInput (advancePos p consumed, last consumed, [], rest)
+                pure (TEXT_BLOCK p (length consumed) body)
+  where
+    dropEol ('\r':'\n':r) = r
+    dropEol ('\n':r)      = r
+    dropEol ('\r':r)      = r
+    dropEol r             = r
+
+eolChars, blankChars :: String
+eolChars = "\r\n"
+blankChars = " \t"
+
+-- | A one-line text body between backticks: the text between them, exactly.
+tokInlineText :: AlexInput -> Int -> Alex Token
+tokInlineText (p, _, _, s) len =
+    pure (TEXT_BLOCK p len (take (len - 2) (drop 1 s)))
+
+-- | Split off body lines up to a closing fence line. Returns the body and the
+-- input after the fence (from its line ending on).
+fencedLines :: String -> Maybe (String, String)
+fencedLines = go []
+  where
+    go _ [] = Nothing
+    go acc str =
+        let (line, fromEol) = break (`elem` eolChars) str
+            (eol, rest) = splitEol fromEol
+        in if isFence line
+            then Just (concat (reverse acc), fromEol)
+            else if null fromEol
+                then Nothing
+                else go ((line ++ eol) : acc) rest
+    isFence l = case dropWhileEnd' (`elem` blankChars) l of
+        "```" -> True
+        _     -> False
+    splitEol ('\r':'\n':r) = ("\r\n", r)
+    splitEol ('\n':r)      = ("\n", r)
+    splitEol ('\r':r)      = ("\r", r)
+    splitEol r             = ("", r)
+    dropWhileEnd' f = reverse . dropWhile f . reverse
 
 advancePos :: AlexPosn -> String -> AlexPosn
 advancePos p [] = p
@@ -201,6 +266,7 @@ data Token =
   | QUOTED  AlexPosn String
   | BRACED  AlexPosn String
   | BRACE_ENCLOSED AlexPosn String
+  | TEXT_BLOCK AlexPosn Int String  -- ^ source length (fences included), body
   | RHS     AlexPosn String
 
   | JSONPATH    AlexPosn String

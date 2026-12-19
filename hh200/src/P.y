@@ -57,6 +57,7 @@ import           L
     url_proto   { URL _ $$ }
     s           { QUOTED _ _ }
     braced      { BRACE_ENCLOSED _ $$ }
+    text_block  { TEXT_BLOCK _ _ $$ }
     rhs         { RHS _ $$ }
 
 
@@ -110,6 +111,7 @@ opt_sqrs : {- empty -}  { rqSquaresNothing }
 opt_body :: { Maybe String }
 opt_body : {- empty -} { Nothing }
          | braced      { Just $1 }
+         | text_block  { Just $1 }
 
 request_sqrs :: { RequestSquares }
 request_sqrs : request_sqrs request_sqr crlf { setRequestSquare $2 $1 }
@@ -169,7 +171,9 @@ bindings : binding          { RhsDict (HM.fromList [$1]) }
                               RhsDict (HM.insertWith (flip (++)) (fst $2) (snd $2) acc) }
 
 binding :: { Binding }
-binding : identifier crlf     { (Text.pack $1, []) }
+-- A bare name ends its line, so a text line such as @data on stdin@ is a parse
+-- error rather than three empty headers.
+binding : identifier newline crlf { (Text.pack $1, []) }
         | identifier s crlf   { (Text.pack $1, [BEL.R (Text.pack (trimQuotes (quotedText $2)))]) }
         | identifier rhs crlf { (Text.pack $1, BEL.partitions (Text.pack (stripRhs $2))) }
 
@@ -292,6 +296,7 @@ prettyToken t = case t of
     QUOTED p s     -> "QUOTED " ++ showPos p ++ " " ++ show s
     BRACED p s     -> "BRACED " ++ showPos p ++ " " ++ show s
     BRACE_ENCLOSED p s -> "BRACE_ENCLOSED " ++ showPos p ++ " " ++ show s
+    TEXT_BLOCK p _ s -> "TEXT_BLOCK " ++ showPos p ++ " " ++ show s
     RHS p s        -> "RHS " ++ showPos p ++ " " ++ show s
     JSONPATH p s   -> "JSONPATH " ++ showPos p ++ " " ++ show s
     LINE p s       -> "LINE " ++ showPos p ++ " " ++ show s

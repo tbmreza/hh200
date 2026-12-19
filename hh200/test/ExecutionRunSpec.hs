@@ -425,6 +425,10 @@ phase1Tests = testGroup "phase 1: [Vars], files, external variables"
   , expectIn Ok "a body that is one template and isn't JSON is sent as text/plain"
       (\dir -> (inputsAt dir) { riVars = HM.fromList [("BODY", String "hello")] })
       "POST http://127.0.0.1:PORT/echo\n{{BODY}}\nHTTP 200\n{\"contentType\": [\"text/plain\"], \"rawBody\": \"hello\"}\n"
+  , expectIn Ok "a ``` text body is sent byte for byte as text/plain, templates spliced as text"
+      (\dir -> (inputsAt dir) { riVars = HM.fromList [("NAME", String "world")] })
+      ("POST http://127.0.0.1:PORT/echo\n```\nsay \"hi\" {{NAME}}\n{ not json\n```\nHTTP 200\n"
+       ++ "{\"contentType\": [\"text/plain\"], \"rawBody\": \"say \\\"hi\\\" world\\n{ not json\\n\"}\n")
   , expectIn Ok "a URL can start with a template" inputsAt $
       "GET http://127.0.0.1:PORT/json\n[Vars]\nBASE: http://127.0.0.1:PORT\nHTTP 200\n\n"
       ++ "POST {{BASE}}/echo\nContent-Type: application/json\n{\"a\": 1}\nHTTP 200\n{\"body\": {\"a\": 1}}\n"

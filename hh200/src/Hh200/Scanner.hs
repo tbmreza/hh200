@@ -158,6 +158,7 @@ getPos t = case t of
     QUOTED p _ -> p
     BRACED p _ -> p
     BRACE_ENCLOSED p _ -> p
+    TEXT_BLOCK p _ _ -> p
     RHS p _ -> p
     JSONPATH p _ -> p
     LINE p _ -> p
@@ -197,6 +198,7 @@ tokenSpan t = (offset, len)
         QUOTED _ s -> length s -- includes quotes
         BRACED _ s -> length s -- includes braces
         BRACE_ENCLOSED _ s -> length s
+        TEXT_BLOCK _ n _ -> n -- fences included
         RHS _ s -> length s -- includes colon
         JSONPATH _ s -> length s
         LINE _ s -> length s -- includes >
