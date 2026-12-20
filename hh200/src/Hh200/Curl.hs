@@ -693,8 +693,9 @@ curlToScript src = do
     Right (Script { config = defaultScriptConfig, callItems = [ci], index = emptyDocIndex }, warnings)
 
 -- | The @.hhs@ equivalent of a lowered call item, when @.hhs@ can express it:
--- the URL must start with @http@ or a template, and the body must be a JSON
--- object.
+-- the URL must start with @http@ or a template. A JSON object body is written
+-- as is; any other body as text, byte for byte: on one line between backticks
+-- (@`a=1`@) or, when it ends with a newline, between @```@ fence lines.
 emitHhs :: CallItem -> Either Text Text
 emitHhs ci = do
     let rs = ciRequestSpec ci
@@ -703,9 +704,7 @@ emitHhs ci = do
             LexedUrlSegments ps -> Text.concat (map partText ps)
     unless ("http" `Text.isPrefixOf` url || "{{" `Text.isPrefixOf` url) $
         Left ("the URL " <> url <> " doesn't start with http or a template, which .hhs requires; run the snippet with --curl instead")
-    let body = Text.strip (rqBody rs)
-    unless (Text.null body || ("{" `Text.isPrefixOf` body && "}" `Text.isSuffixOf` body)) $
-        Left "the body isn't a JSON object, which .hhs can't express; run the snippet with --curl instead"
+    bodyLines <- textBodyLines (rqBody rs)
     let RhsDict hs = rqHeaders rs
         headerLines = [ k <> ": " <> Text.concat (map partText v) | (k, v) <- sortOn fst (HM.toList hs) ]
         varLines = case sqVars (rqSquares rs) of
@@ -716,8 +715,16 @@ emitHhs ci = do
         [ rqMethod rs <> " " <> url ]
         ++ headerLines
         ++ varLines
-        ++ [ body | not (Text.null body) ]
+        ++ bodyLines
         ++ [ "HTTP 200" ]
   where
     partText (BEL.R t) = t
     partText (BEL.L t) = "{{" <> t <> "}}"
+    textBodyLines raw
+        | Text.null raw = Right []
+        | let b = Text.strip raw, "{" `Text.isPrefixOf` b && "}" `Text.isSuffixOf` b = Right [b]
+        | not (Text.any (`elem` ['\n', '\r', '`']) raw) = Right ["`" <> raw <> "`"]
+        | "\n" `Text.isSuffixOf` raw && not (any isFence (Text.lines raw)) =
+            Right ["```", Text.dropEnd 1 raw, "```"]
+        | otherwise = Left "the body can't be written as .hhs text (it has a line break but doesn't end with one, or a backtick on one line, or a ``` line); run the snippet with --curl instead"
+    isFence l = Text.stripEnd l == "```"

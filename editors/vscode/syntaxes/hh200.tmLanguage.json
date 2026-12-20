@@ -3,6 +3,9 @@
   "name": "hh200",
   "patterns": [
     {
+      "include": "#text-bodies"
+    },
+    {
       "include": "#comments"
     },
     {
@@ -25,6 +28,21 @@
     }
   ],
   "repository": {
+    "text-bodies": {
+      "patterns": [
+        {
+          "comment": "``` fence lines around a raw text body, sent byte for byte.",
+          "name": "string.unquoted.block.hh200",
+          "begin": "^\\s*```\\s*$",
+          "end": "^\\s*```\\s*$"
+        },
+        {
+          "comment": "A one-line text body between backticks.",
+          "name": "string.quoted.other.hh200",
+          "match": "`[^`\\n]*`"
+        }
+      ]
+    },
     "comments": {
       "patterns": [
         {

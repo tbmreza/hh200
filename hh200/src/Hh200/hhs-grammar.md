@@ -18,10 +18,45 @@ response  := ["HTTP" codes newline] [headers] [squares] [body] newline
   method, a line starting with `{` is a body.
 - `codes` is a list of expected status codes; default `200`.
 - `headers` are `Key: value` lines.
-- `body` is a JSON `{ ... }` object.
+- `body` is a JSON `{ ... }` object, or text: see [Text bodies](#text-bodies).
 - Request `squares`: `[Configs] [Query] [Form]|[FormParams]
   [MultipartFormData] [Cookies] [Vars]`.
 - Response `squares`: `[Captures] [Asserts]`.
+
+## Text bodies
+
+A body that isn't JSON is written between backticks, and sent byte for byte.
+On one line, the text between the backticks is the body, with no newline:
+
+```hhs
+POST http://localhost:8080/login
+Content-Type: application/x-www-form-urlencoded
+`user=ann&pass={{PASS}}`
+```
+
+Over several lines, the lines between two ```` ``` ```` fence lines are the
+body, each with its own line ending, so this body is `"data on stdin\n"`:
+
+````hhs
+PUT http://localhost:8080/upload
+```
+data on stdin
+```
+HTTP 200
+````
+
+Inside, `#` and `{` are text, and blank lines are kept. The fences stand alone
+on their lines (trailing spaces aside); an opening fence with text after it,
+or one with no closing fence, is an error. A one-line body can't hold a
+backtick, and a fenced body always ends with a line ending.
+
+`{{NAME}}` in a text body is replaced by the value's text (anything but a
+string by its JSON). The default `Content-Type` is `text/plain`, unless the
+text starts with `{` or `[`: then it is filled in like a JSON body and sent
+as `application/json`. Set `Content-Type` to send it as something else.
+
+A line of words under a request, without backticks, doesn't parse: before
+text bodies, `data on stdin` was read as three empty headers.
 
 ## Item names
 
@@ -96,7 +131,8 @@ HTTP 200
 ## curl snippets
 
 `hh200 --curl FILE` (or `-` for stdin) runs a curl command instead of a
-`.hhs` script, without a shell. `--emit-hhs` prints the `.hhs` equivalent.
+`.hhs` script, without a shell. `--emit-hhs` prints the `.hhs` equivalent,
+with a body that isn't a JSON object written as a [text body](#text-bodies).
 The accepted subset:
 
 - `NAME=value` and `export NAME=value` on their own lines, before the curl

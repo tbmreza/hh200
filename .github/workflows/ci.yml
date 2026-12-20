@@ -39,3 +39,79 @@ jobs:
       - name: Build and run tests
         working-directory: hh200
         run: stack test
+
+  # ocapi is the server the e2e and curl suites run against. Building and testing it here, and
+  # running both suites, makes a change on either side that breaks the other fail the PR.
+  ocapi:
+    name: ocapi (cargo test)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Cache Cargo
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            experiments/ocapi/target
+          key: ${{ runner.os }}-cargo-${{ hashFiles('experiments/ocapi/Cargo.lock') }}
+          restore-keys: |
+            ${{ runner.os }}-cargo-
+
+      - name: Build and run tests
+        working-directory: experiments/ocapi
+        run: cargo test --locked --workspace
+
+  integration:
+    name: e2e and curl suites (hh200 against ocapi)
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      LANG: C.UTF-8
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Stack
+        uses: haskell-actions/setup@v2
+        with:
+          enable-stack: true
+          stack-version: '3'
+
+      - name: Cache Stack
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.stack
+            ~/.local/bin/shelltest
+            hh200/.stack-work
+          key: ${{ runner.os }}-stack-integration-${{ hashFiles('hh200/stack.yaml', 'hh200/stack.yaml.lock', 'hh200/package.yaml', 'hh200/hh200.cabal') }}
+          restore-keys: |
+            ${{ runner.os }}-stack-integration-
+            ${{ runner.os }}-stack-
+
+      - name: Cache Cargo
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            experiments/ocapi/target
+          key: ${{ runner.os }}-cargo-${{ hashFiles('experiments/ocapi/Cargo.lock') }}
+          restore-keys: |
+            ${{ runner.os }}-cargo-
+
+      - name: Install shelltestrunner
+        working-directory: hh200
+        run: |
+          [ -x "$HOME/.local/bin/shelltest" ] || stack install shelltestrunner-1.11
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+
+      - name: e2e (make universe)
+        run: make universe
+
+      - name: curl suite (make curl-tests)
+        run: make curl-tests

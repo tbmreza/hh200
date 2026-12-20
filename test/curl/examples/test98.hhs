@@ -3,5 +3,7 @@
 # Upstream: https://github.com/curl/curl/blob/3163ec065643ba20709f190111f42c3e1fe95273/tests/data/test98
 # Keywords: HTTP, HTTP PUT, chunked Transfer-Encoding
 PUT http://127.0.0.1:18081/98
+```
 data on stdin
+```
 HTTP 200

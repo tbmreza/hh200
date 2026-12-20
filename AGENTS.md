@@ -29,6 +29,10 @@ Planned features live in `ROADMAP.md`, not here. Don't start one unless the owne
 - `bench/Connections.hs` measures connections per process (see `ROADMAP.md`):
   `stack bench --ba "--hh200 $(stack path --local-install-root)/bin/hh200"`. `--keep DIR` keeps each
   run's stderr and database for a look afterwards.
+- `make universe` (`e2e.test`) and `make curl-tests` run the hh200 binary against ocapi
+  (`experiments/ocapi`), and CI's `integration` job runs both. They need `cargo` and
+  `shelltest` (`stack install shelltestrunner-1.11`). `examples/e2e/*.hhs` address ocapi as
+  `{{BASE}}`, which `scripts/e2e.sh` sets; a script that needs a route ocapi lacks adds it there.
 - The fixes below must keep the existing suite passing. A fix that changes behaviour on purpose
   changes or adds the test that pins it, and says so in its commit.
 

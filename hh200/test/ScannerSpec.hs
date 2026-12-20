@@ -30,6 +30,7 @@ spec = testGroup "Scanner and Parser"
   , testScanner_vars
   , testScanner_templatedUrl
   , testScanner_itemNames
+  , testScanner_textBody
   ]
 
 -- | The script 'Hh.analyze' makes of a source; the test fails with its error otherwise.
@@ -257,3 +258,73 @@ testScanner_itemNames = testGroup "item names and dependencies"
   ]
   where
     namesAndDeps sc = [ (Hh.ciName ci, Hh.ciDeps ci) | ci <- Hh.callItems sc ]
+
+-- | The body of a script's only request.
+onlyBody :: String -> IO Text.Text
+onlyBody src = Hh.rqBody . Hh.ciRequestSpec <$> onlyItem src
+
+testScanner_textBody :: TestTree
+testScanner_textBody = testGroup "``` text body"
+  [ testCase "the lines between the fences are the body, each with its newline" $ do
+      ci <- onlyItem "PUT http://x/98\n```\ndata on stdin\n```\nHTTP 200\n"
+      Hh.rqBody (Hh.ciRequestSpec ci) @?= "data on stdin\n"
+      fmap (map fromEnum . Hh.rpStatuses) (Hh.ciResponseSpec ci) @?= Just [200]
+
+  , testCase "blank lines, # and { inside are text, not comments or JSON" $ do
+      b <- onlyBody "POST http://x/\n```\na\n\n# not a comment\n{ \"x\": 1\n```\n"
+      b @?= "a\n\n# not a comment\n{ \"x\": 1\n"
+
+  , testCase "CRLF line endings are kept" $ do
+      b <- onlyBody "PUT http://x/\r\n```\r\na\r\nb\r\n```\r\nHTTP 200\r\n"
+      b @?= "a\r\nb\r\n"
+
+  , testCase "an empty block is an empty body" $ do
+      b <- onlyBody "PUT http://x/\n```\n```\n"
+      b @?= ""
+
+  , testCase "the closing fence may end the file, and may have trailing spaces" $ do
+      b <- onlyBody "PUT http://x/\n```  \na\n```  "
+      b @?= "a\n"
+
+  , testCase "follows headers and request squares" $ do
+      rs <- Hh.ciRequestSpec <$> onlyItem "POST http://x/\nContent-Type: text/csv\n[Vars]\nN: 1\n```\na,b\n```\nHTTP 201\n"
+      Hh.rqBody rs @?= "a,b\n"
+      let Hh.RhsDict hs = Hh.rqHeaders rs
+      assertBool "Content-Type header" (HM.member "Content-Type" hs)
+
+  , testCase "the token spans the block, fences included" $ do
+      tokens <- scanTokens "PUT http://x/\n```\na\n```\n"
+      case tokens of
+          [Hh.METHOD _ _, Hh.URL _ _, Hh.LN _, Hh.TEXT_BLOCK _ n b, Hh.LN _] -> do
+              b @?= "a\n"
+              n @?= length ("```\na\n```" :: String)
+          _ -> assertFailure (show tokens)
+
+  , testCase "a block without a closing fence is refused" $ do
+      (at, msg) <- diagnosticAt "PUT http://x/\n```\ndata\n"
+      at @?= Just (2, 1)
+      assertBool msg ("unterminated" `isInfixOf` msg)
+
+  , testCase "text on the opening fence's line is refused" $ do
+      (at, msg) <- diagnosticAt "PUT http://x/\n```data\n```\n"
+      at @?= Just (2, 1)
+      assertBool msg ("line after the fence" `isInfixOf` msg)
+
+  , testCase "`text` on one line is the body exactly, without a newline" $ do
+      b <- onlyBody "POST http://x/\n`a=1&b={{B}} c`\nHTTP 200\n"
+      b @?= "a=1&b={{B}} c"
+
+  , testCase "`` is an empty body, and ``` is still a fence" $ do
+      e <- onlyBody "POST http://x/\n``\n"
+      e @?= ""
+      f <- onlyBody "POST http://x/\n```\n`x`\n```\n"
+      f @?= "`x`\n"
+
+  , testCase "a text line without fences is refused, not sent as empty headers" $
+      refused "PUT http://x/98\ndata on stdin\nHTTP 200\n"
+
+  , testCase "a bare name on its own line is still a binding" $ do
+      rs <- Hh.ciRequestSpec <$> onlyItem "GET http://x/\nX-Empty\nHTTP 200\n"
+      let Hh.RhsDict hs = Hh.rqHeaders rs
+      assertBool "X-Empty header" (HM.member "X-Empty" hs)
+  ]
