@@ -15,6 +15,7 @@
 -- and (b) the request hh200 sent against @<verify><protocol>@ (normalized).
 module CurlSpec (spec) where
 
+import qualified Data.Text as Text
 import           Test.Tasty
 import           Test.Tasty.HUnit
 
@@ -195,9 +196,9 @@ loadExample port examplesDir n = do
             let rewritten = replaceStr "127.0.0.1:18081"
                                        ("127.0.0.1:" ++ show port)
                                        source
-            analyzed <- analyze (snippet rewritten)
+            analyzed <- analyze (snippet (Text.pack rewritten))
             case analyzed of
-                Left err -> assertFailure ("invalid generated example " ++ path ++ ": " ++ err)
+                Left err -> assertFailure ("invalid generated example " ++ path ++ ": " ++ Text.unpack err)
                 Right script -> pure script
 
 runAndClassify :: Script -> IO Outcome

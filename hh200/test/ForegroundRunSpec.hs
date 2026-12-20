@@ -102,8 +102,8 @@ foreground = foregroundFor 0
 -- | 'foreground' with a @--duration@ in seconds; 0 runs the script once per VU.
 foregroundFor :: Int -> Int -> Maybe Int -> Int -> String -> IO (Bool, RunRow, [RequestDetail])
 foregroundFor duration port stopAfter nvu src = do
-    parsed <- analyze (snippet (replaceStr "PORT" (show port) src))
-    script <- either (\e -> assertFailure ("fixture does not parse: " ++ e) >> fail "unparsed") pure parsed
+    parsed <- analyze (snippet (T.pack (replaceStr "PORT" (show port) src)))
+    script <- either (\e -> assertFailure ("fixture does not parse: " ++ T.unpack e) >> fail "unparsed") pure parsed
     let onStart stop = forM_ stopAfter $ \micros ->
             void $ forkIO (threadDelay micros >> stop)
     failed <- runForeground onStart ForegroundRun

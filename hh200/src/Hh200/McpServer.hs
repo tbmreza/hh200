@@ -23,7 +23,7 @@ module Hh200.McpServer
   ) where
 
 import           Control.Exception (IOException, try)
-import           Data.Aeson
+import           Data.Aeson (KeyValue ((.=)), Object, Value (Null, Object, String), eitherDecodeStrict, encode, object)
 import qualified Data.Aeson.KeyMap as KM
 import           Data.FileEmbed (embedFile, makeRelativeToProject)
 import qualified Data.ByteString as BS
@@ -31,7 +31,7 @@ import qualified Data.ByteString.Char8 as C8
 import qualified Data.ByteString.Lazy as BL
 import           Data.Text (Text)
 import qualified Data.Text as T
-import           Data.Text.Encoding (decodeUtf8)
+import           Data.Text.Encoding (decodeUtf8, encodeUtf8)
 import           System.IO (Handle, hFlush, hIsEOF, hSetBinaryMode, stdin, stdout)
 import           System.IO.Error (isDoesNotExistError)
 
@@ -105,10 +105,10 @@ handleRequest _ = pure (Just (mkError Null (-32600) "Invalid Request"))
 -- | A JSON-RPC error: code, message, optional data.
 data RpcError = RpcError Int Text (Maybe Value)
 
-methodName :: Object -> Maybe String
+methodName :: Object -> Maybe Text
 methodName obj =
     case KM.lookup "method" obj of
-        Just (String s) -> Just (T.unpack s)
+        Just (String s) -> Just s
         _ -> Nothing
 
 mkResponse :: Value -> Value -> Value
@@ -257,7 +257,7 @@ readResource obj =
 callTool :: Object -> IO (Either RpcError Value)
 callTool obj =
     case KM.lookup "name" (paramsOf obj) of
-        Just (String s) -> dispatch (T.unpack s)
+        Just (String s) -> dispatch s
         _ -> pure $ Left (RpcError (-32602) "tools/call needs a string `name`" Nothing)
   where
     dispatch verb =
@@ -266,41 +266,41 @@ callTool obj =
             "resume" -> Right <$> exec verb
             "stop" -> Right <$> exec verb
             "validate_script" -> Right <$> validateTool obj
-            _ -> pure $ Left (RpcError (-32602) (T.pack ("Unknown tool: " ++ verb)) Nothing)
+            _ -> pure $ Left (RpcError (-32602) ("Unknown tool: " <> verb) Nothing)
 
     exec verb = do
         path <- controlSocketPath
-        r <- try (controlSocketWriter path (BL.fromStrict (C8.pack verb)))
+        r <- try (controlSocketWriter path (BL.fromStrict (encodeUtf8 verb)))
                 :: IO (Either IOException ())
         case r of
             Right () -> pure $ toolSuccess verb
             Left e
                 | noListener e -> pure $ toolError verb
-                    ("no hh200 run is listening on " ++ path
-                     ++ " (start one with `hh200 --duration N SCRIPT` or from the dashboard)")
-                | otherwise -> pure $ toolError verb (show e)
+                    ("no hh200 run is listening on " <> T.pack path
+                     <> " (start one with `hh200 --duration N SCRIPT` or from the dashboard)")
+                | otherwise -> pure $ toolError verb (T.pack (show e))
 
     -- ENOENT (no socket file) or ECONNREFUSED (a file but no listener).
     noListener e = isDoesNotExistError e
         || "refused" `T.isInfixOf` T.toLower (T.pack (show e))
 
-toolSuccess :: String -> Value
+toolSuccess :: Text -> Value
 toolSuccess verb = object
     [ "content" .=
         [ object
             [ "type" .= ("text" :: Text)
-            , "text" .= (T.pack verb <> ": ok")
+            , "text" .= (verb <> ": ok")
             ]
         ]
     , "isError" .= False
     ]
 
-toolError :: String -> String -> Value
+toolError :: Text -> Text -> Value
 toolError verb msg = object
     [ "content" .=
         [ object
             [ "type" .= ("text" :: Text)
-            , "text" .= (T.pack verb <> ": " <> T.pack msg)
+            , "text" .= (verb <> ": " <> msg)
             ]
         ]
     , "isError" .= True

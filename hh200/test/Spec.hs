@@ -1,6 +1,7 @@
 import           Test.Tasty
 import           Test.Tasty.Runners (NumThreads (..))
 
+import qualified CliSpec
 import qualified LspSpec
 import qualified ScannerSpec
 import qualified ExecutionSpec
@@ -25,7 +26,8 @@ import qualified VersionSpec
 -- run concurrently with one another.
 main :: IO ()
 main = defaultMain $ localOption (NumThreads 1) $ testGroup "Hh200 Tests"
-  [ LspSpec.spec
+  [ CliSpec.spec
+  , LspSpec.spec
   , ScannerSpec.spec
   , ExecutionSpec.spec
   , DashboardSpec.spec

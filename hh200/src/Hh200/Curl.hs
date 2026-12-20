@@ -38,8 +38,9 @@ module Hh200.Curl
 import           Control.Monad (foldM, forM, unless, when)
 import           Data.Char (isAlpha, isAlphaNum, isSpace)
 import qualified Data.HashMap.Strict as HM
-import           Data.List (dropWhileEnd, isInfixOf, isPrefixOf, isSuffixOf, sortOn)
+import           Data.List (isInfixOf, isPrefixOf, sortOn)
 import           Data.Maybe (fromMaybe, isJust, listToMaybe)
+import           Data.Text (Text)
 import qualified Data.Text as Text
 
 import qualified BEL
@@ -382,7 +383,7 @@ parseCurlSnippet src = either (Left . toDiag) Right $ do
     crlfToLf (x : r) = x : crlfToLf r
     crlfToLf [] = []
 
-    toDiag (pos@(l, c), msg) = Diagnostic (SrcSpan pos (l, c + 1)) ParseError msg
+    toDiag (pos@(l, c), msg) = Diagnostic (SrcSpan pos (l, c + 1)) ParseError (Text.pack msg)
         "hh200 reads NAME=... assignments and one curl command (see `hh200 --help`)."
 
     splitLines ts = case break (== TNewline) ts of
@@ -603,8 +604,13 @@ renderFlat = concatMap (\x -> case x of
 -- ---------------------------------------------------------------------------
 
 -- | Lower a parsed snippet onto a 'CallItem', with warnings worth showing.
-lowerCurl :: CurlSnippet -> Either String (CallItem, [String])
-lowerCurl (CurlSnippet assigns req) = do
+lowerCurl :: CurlSnippet -> Either Text (CallItem, [Text])
+lowerCurl snip = either (Left . Text.pack) Right (lowerCurlString snip)
+
+-- The snippet's pieces are String (the shell lexer works on characters);
+-- 'lowerCurl' converts at the boundary.
+lowerCurlString :: CurlSnippet -> Either String (CallItem, [Text])
+lowerCurlString (CurlSnippet assigns req) = do
     vars <- lowerAssignments assigns
     urlText <- templ "the URL" (crUrl req)
     headers <- forM (crHeaders req) $ \(n, v) -> do
@@ -620,15 +626,15 @@ lowerCurl (CurlSnippet assigns req) = do
         allHeaders = headers ++ defaults
         url = if any isRef (crUrl req)
             then LexedUrlSegments (BEL.partitions (Text.pack urlText))
-            else LexedUrlFull urlText
+            else LexedUrlFull (Text.pack urlText)
         squares = if null vars then rqSquaresNothing
                   else rqSquaresNothing { sqVars = Just (RequestSquareVars (RhsDict (HM.fromList vars))) }
         spec = RequestSpec
-            { rqMethod = crMethod req
+            { rqMethod = Text.pack (crMethod req)
             , rqSquares = squares
             , rqUrl = url
             , rqHeaders = RhsDict (HM.fromList [ (Text.pack n, v) | (n, v) <- allHeaders ])
-            , rqBody = body
+            , rqBody = Text.pack body
             }
         warnings =
             [ "the Authorization header holds a literal credential; write it as $NAME and pass it with --var NAME=... or HH200_VAR_NAME"
@@ -680,9 +686,9 @@ lowerCurl (CurlSnippet assigns req) = do
                 Right (literals', (Text.pack name, map toPart merged) : acc)
 
 -- | Parse and lower a snippet into a one-request 'Script'.
-curlToScript :: String -> Either Diagnostic (Script, [String])
+curlToScript :: Text -> Either Diagnostic (Script, [Text])
 curlToScript src = do
-    snippet <- parseCurlSnippet src
+    snippet <- parseCurlSnippet (Text.unpack src)
     (ci, warnings) <- either (\e -> Left (Diagnostic (SrcSpan (1, 1) (1, 2)) ParseError e "")) Right (lowerCurl snippet)
     Right (Script { config = defaultScriptConfig, callItems = [ci], index = emptyDocIndex }, warnings)
 
@@ -690,35 +696,35 @@ curlToScript src = do
 -- the URL must start with @http@ or a template. A JSON object body is written
 -- as is; any other body as text, byte for byte: on one line between backticks
 -- (@`a=1`@) or, when it ends with a newline, between @```@ fence lines.
-emitHhs :: CallItem -> Either String String
+emitHhs :: CallItem -> Either Text Text
 emitHhs ci = do
     let rs = ciRequestSpec ci
         url = case rqUrl rs of
             LexedUrlFull s -> s
-            LexedUrlSegments ps -> concatMap partText ps
-    unless ("http" `isPrefixOf` url || "{{" `isPrefixOf` url) $
-        Left ("the URL " ++ url ++ " doesn't start with http or a template, which .hhs requires; run the snippet with --curl instead")
+            LexedUrlSegments ps -> Text.concat (map partText ps)
+    unless ("http" `Text.isPrefixOf` url || "{{" `Text.isPrefixOf` url) $
+        Left ("the URL " <> url <> " doesn't start with http or a template, which .hhs requires; run the snippet with --curl instead")
     bodyLines <- textBodyLines (rqBody rs)
     let RhsDict hs = rqHeaders rs
-        headerLines = [ Text.unpack k ++ ": " ++ concatMap partText v | (k, v) <- sortOn fst (HM.toList hs) ]
+        headerLines = [ k <> ": " <> Text.concat (map partText v) | (k, v) <- sortOn fst (HM.toList hs) ]
         varLines = case sqVars (rqSquares rs) of
             Just (RequestSquareVars (RhsDict d)) | not (HM.null d) ->
-                "[Vars]" : [ Text.unpack k ++ ": " ++ concatMap partText v | (k, v) <- sortOn fst (HM.toList d) ]
+                "[Vars]" : [ k <> ": " <> Text.concat (map partText v) | (k, v) <- sortOn fst (HM.toList d) ]
             _ -> []
-    Right $ unlines $
-        [ rqMethod rs ++ " " ++ url ]
+    Right $ Text.unlines $
+        [ rqMethod rs <> " " <> url ]
         ++ headerLines
         ++ varLines
         ++ bodyLines
         ++ [ "HTTP 200" ]
   where
-    partText (BEL.R t) = Text.unpack t
-    partText (BEL.L t) = "{{" ++ Text.unpack t ++ "}}"
-    trim = dropWhile isSpace . reverse . dropWhile isSpace . reverse
+    partText (BEL.R t) = t
+    partText (BEL.L t) = "{{" <> t <> "}}"
     textBodyLines raw
-        | null raw = Right []
-        | let b = trim raw, take 1 b == "{" && take 1 (reverse b) == "}" = Right [b]
-        | '\n' `notElem` raw && '\r' `notElem` raw && '`' `notElem` raw = Right ["`" ++ raw ++ "`"]
-        | "\n" `isSuffixOf` raw && not (any isFence (lines raw)) = Right ["```", init raw, "```"]
+        | Text.null raw = Right []
+        | let b = Text.strip raw, "{" `Text.isPrefixOf` b && "}" `Text.isSuffixOf` b = Right [b]
+        | not (Text.any (`elem` ['\n', '\r', '`']) raw) = Right ["`" <> raw <> "`"]
+        | "\n" `Text.isSuffixOf` raw && not (any isFence (Text.lines raw)) =
+            Right ["```", Text.dropEnd 1 raw, "```"]
         | otherwise = Left "the body can't be written as .hhs text (it has a line break but doesn't end with one, or a backtick on one line, or a ``` line); run the snippet with --curl instead"
-    isFence l = dropWhileEnd isSpace l == "```"
+    isFence l = Text.stripEnd l == "```"

@@ -7,14 +7,28 @@ import Data.List (isInfixOf)
 import Hh200.Scanner as Hh
 import Hh200.Types (Script, Snippet(..), snippet, SrcSpan(..), Diagnostic(..), CallItem(..), RequestSpec(..), callItems, ciRequestSpec, rqMethod, rqBody)
 import qualified Data.ByteString.Lazy.Char8 as L8
+import qualified Data.Text as Text
 
 -- | Lex and parse an inline script into its indexed 'Script'.
 parseScript :: String -> IO Script
 parseScript input = do
-    res <- Hh.analyze (snippet input)
+    res <- Hh.analyze (snippet (Text.pack input))
     case res of
         Right s -> pure s
-        Left err -> assertFailure ("parse failed: " ++ err)
+        Left err -> assertFailure ("parse failed: " ++ Text.unpack err)
+
+-- String adapters over the Text API, so the cases below read as plain strings.
+completeS :: String -> Int -> [String]
+completeS input pos = map Text.unpack (Hh.complete (Text.pack input) pos)
+
+hoverS :: String -> Int -> Maybe String
+hoverS input pos = Text.unpack <$> Hh.hover (Text.pack input) pos
+
+documentSymbolsS :: String -> [(String, (Int, Int))]
+documentSymbolsS input = [ (Text.unpack n, p) | (n, p) <- Hh.documentSymbols (Text.pack input) ]
+
+formatRangeS :: String -> ((Int, Int), (Int, Int)) -> [((Int, Int), (Int, Int), String)]
+formatRangeS input range = [ (a, b, Text.unpack t) | (a, b, t) <- Hh.formatRange (Text.pack input) range ]
 
 spec :: TestTree
 spec = testGroup "LSP states"
@@ -93,7 +107,7 @@ completionTable =
 
 completionCase :: (String, Int, [String], [String]) -> TestTree
 completionCase (input, pos, yes, no) = testCase label $ do
-    let suggs = Hh.complete input pos
+    let suggs = completeS input pos
     mapM_ (\s -> assertBool ("suggests " ++ show s ++ " for " ++ show input) (s `elem` suggs)) yes
     mapM_ (\s -> assertBool ("does not suggest " ++ show s ++ " for " ++ show input) (s `notElem` suggs)) no
   where
@@ -103,26 +117,26 @@ testLSP_context :: TestTree
 testLSP_context = testGroup "LSP context awareness"
     [ testCase "Inside Configs" $ do
         let input = "[Configs]\nuse"
-        let suggs = Hh.complete input (length input)
+        let suggs = completeS input (length input)
         assertBool "Suggests use-tls" ("use-tls" `elem` suggs)
         assertBool "Does NOT suggest GET" ("GET" `notElem` suggs)
 
     , testCase "Top Level" $ do
         let input = "\n"
-        let suggs = Hh.complete input (length input)
+        let suggs = completeS input (length input)
         assertBool "Suggests GET" ("GET" `elem` suggs)
         assertBool "Suggests Configs" ("Configs" `elem` suggs)
         assertBool "Does NOT suggest use-tls" ("use-tls" `notElem` suggs)
 
     , testCase "Switch Context" $ do
         let input = "[Configs]\nuse-tls: true\n[Captures]\n"
-        let suggs = Hh.complete input (length input)
+        let suggs = completeS input (length input)
         assertBool "Does NOT suggest use-tls inside Captures" ("use-tls" `notElem` suggs)
         assertBool "Suggests GET" ("GET" `elem` suggs)
 
     , testCase "Suggest Captures" $ do
         let input = "GET http://a.com\n[Captures]\nmyVar: $.id\nGET http://b.com\nmy"
-        let suggs = Hh.complete input (length input)
+        let suggs = completeS input (length input)
         assertBool "Suggests myVar" ("myVar" `elem` suggs)
     ]
 
@@ -130,16 +144,16 @@ testLSP_hover :: TestTree
 testLSP_hover = testGroup "LSP hover"
     [ testCase "Hover GET" $ do
         let input = "GET /"
-        let doc = Hh.hover input 1
+        let doc = hoverS input 1
         assertEqual "Hover GET" (Just "HTTP Method") doc
 
     , testCase "Hover use-tls" $ do
         let input = "[Configs]\nuse-tls: true"
-        let doc = Hh.hover input 12
+        let doc = hoverS input 12
         assertEqual "Hover use-tls" (Just "Config: Toggle TLS") doc
         
     , testCase "Hover unknown" $ do
-        let doc = Hh.hover "FOO" 1
+        let doc = hoverS "FOO" 1
         assertEqual "Hover unknown" Nothing doc
     ]
 
@@ -147,19 +161,19 @@ testLSP_diagnostics :: TestTree
 testLSP_diagnostics = testGroup "LSP diagnostics"
   [ testCase "Diagnostic Parser Error" $ do
         let input = "GET"
-        diags <- Hh.diagnostics input
+        diags <- Hh.diagnostics (Text.pack input)
         assertBool "Has diagnostics" (not (null diags))
         let d = head diags
             SrcSpan (line, _) _ = diagSpan d
         assertEqual "Error on line 1" 1 line
-        assertBool "Message indicates parse error" ("Parse error" `isInfixOf` diagMessage d)
+        assertBool "Message indicates parse error" ("Parse error" `isInfixOf` Text.unpack (diagMessage d))
   ]
 
 testLSP_symbols :: TestTree
 testLSP_symbols = testGroup "LSP symbols"
     [ testCase "List requests" $ do
         let input = "GET http://example.com\nPOST http://example.com/post"
-        let syms = Hh.documentSymbols input
+        let syms = documentSymbolsS input
         assertEqual "Symbol count" 2 (length syms)
         let (name1, (line1, _)) = head syms
         assertEqual "Symbol 1 name" "GET http://example.com" name1
@@ -170,7 +184,7 @@ testLSP_symbols = testGroup "LSP symbols"
 
     , testCase "List requests and captures" $ do
         let input = "GET http://a.com\n[Captures]\nmyVar: $.id"
-        let syms = Hh.documentSymbols input
+        let syms = documentSymbolsS input
         assertEqual "Symbol count" 2 (length syms)
         let (name2, (line2, _)) = syms !! 1
         assertEqual "Symbol 2 name" "myVar" name2
@@ -203,7 +217,7 @@ testLSP_formatting = testGroup "LSP formatting"
     [ testCase "Format JSON body" $ do
         let input = "POST http://api.com\n{\"a\":1, \"b\":2}"
         let range = ((2, 1), (2, 16))
-        let edits = Hh.formatRange input range
+        let edits = formatRangeS input range
         
         assertEqual "Edits count" 1 (length edits)
         let (_, _, newText) = head edits
@@ -219,6 +233,6 @@ testLSP_scanComplex = testCase "valid complex input parses into a request" $ do
         case callItems script of
             [ci] -> do
                 let rs = ciRequestSpec ci
-                assertEqual "POST method" "POST" (rqMethod rs)
-                assertBool "JSON body is retained" ("\"a\"" `isInfixOf` rqBody rs)
+                assertEqual "POST method" (Text.pack "POST") (rqMethod rs)
+                assertBool "JSON body is retained" ("\"a\"" `isInfixOf` Text.unpack (rqBody rs))
             items -> assertFailure ("expected one call item, got " ++ show (length items))

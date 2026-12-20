@@ -1,4 +1,5 @@
 {
+{-# LANGUAGE OverloadedStrings #-}
 {-# LANGUAGE ScopedTypeVariables #-}
 module P where
 
@@ -6,12 +7,12 @@ import           Data.List (intercalate, isPrefixOf, tails)
 import           Data.Maybe (fromMaybe)
 import qualified Data.Text as Text
 import qualified Data.HashMap.Strict as HM
-import           Control.Monad.Trans.Except
+import           Control.Monad.Trans.Except (ExceptT, throwE)
 import           Network.HTTP.Types.Status (Status, mkStatus)
 
 import qualified BEL
 import           Hh200.Types
-import           L
+import           L (AlexPosn (..), Token (..))
 
 }
 
@@ -130,7 +131,7 @@ url :: { LexedUrl }
 url : url_proto { if hasBalancedMustache $1 then
                       LexedUrlSegments (BEL.partitions (Text.pack $1))
                   else
-                      LexedUrlFull $1 }
+                      LexedUrlFull (Text.pack $1) }
 
 response :: { ResponseSpec }
 response : response_parts crlf { mkResponse $1 }
@@ -151,7 +152,7 @@ response_sqrs : response_sqrs response_sqr crlf { setResponseSquare $2 $1 }
 
 response_sqr :: { ResponseSquare }
 response_sqr : "[" "Captures" "]" crlf bindings { ResponseSquareCaptures $5 }
-             | response_asserts                 { ResponseSquareAsserts $1 }
+             | response_asserts                 { ResponseSquareAsserts (map Text.pack $1) }
 
 response_asserts :: { [String] }
 response_asserts : "[" "Asserts" "]" crlf expr_lines { $5 }
@@ -197,7 +198,7 @@ nameOf = trimQuotes . quotedText
 
 namedItem :: NameClause -> RequestSpec -> Maybe ResponseSpec -> CallItem
 namedItem (NameClause depToks nameTok) rq rp =
-    CallItem { ciDeps = map nameOf depToks, ciName = nameOf nameTok, ciRequestSpec = rq, ciResponseSpec = rp }
+    CallItem { ciDeps = map (Text.pack . nameOf) depToks, ciName = Text.pack (nameOf nameTok), ciRequestSpec = rq, ciResponseSpec = rp }
 
 -- | Items run in file order, so a dependency must name an earlier item, and
 -- names must be unique. The error points at the offending name.
@@ -238,17 +239,17 @@ hasBalancedMustache s = countOpen > 0 && countOpen == countClose
 countSub :: String -> String -> Int
 countSub needle = length . filter (isPrefixOf needle) . tails
 
--- statusFrom :: Int -> Status
+statusFrom :: Int -> Status
 statusFrom n = mkStatus n ""
 
 mkRequest :: String -> LexedUrl -> Maybe RhsDict -> RequestSquares -> Maybe String -> RequestSpec
 mkRequest method url mHeaders squares mBody =
     RequestSpec
-        { rqMethod = method
+        { rqMethod = Text.pack method
         , rqUrl = url
         , rqHeaders = fromMaybe (RhsDict HM.empty) mHeaders
         , rqSquares = squares
-        , rqBody = fromMaybe "" mBody
+        , rqBody = maybe "" Text.pack mBody
         }
 
 mkResponse :: ([Status], Maybe RhsDict, (Maybe ResponseSquare, Maybe ResponseSquare), Maybe String) -> ResponseSpec
@@ -257,7 +258,7 @@ mkResponse (statuses, mHeaders, squares, mBody) =
         { rpStatuses = statuses
         , rpResponseHeaders = fromMaybe (RhsDict HM.empty) mHeaders
         , rpSquares = squares
-        , rpBody = fromMaybe "" mBody
+        , rpBody = maybe "" Text.pack mBody
         }
 
 -- Strip a leading ':' plus surrounding whitespace, then optional surrounding

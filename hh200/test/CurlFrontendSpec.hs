@@ -160,9 +160,9 @@ rejects src pos needle = testCase (show src) $
     case parseCurlSnippet src of
         Right s -> assertFailure ("accepted: " ++ show s)
         Left d -> do
-            assertEqual ("position of: " ++ diagMessage d) pos (spanStart (diagSpan d))
+            assertEqual ("position of: " ++ Text.unpack (diagMessage d)) pos (spanStart (diagSpan d))
             assertBool ("message " ++ show (diagMessage d) ++ " should mention " ++ show needle)
-                (needle `isInfixOf` diagMessage d)
+                (needle `isInfixOf` Text.unpack (diagMessage d))
 
 rejectTests :: TestTree
 rejectTests = testGroup "refused, with a position"
@@ -197,10 +197,10 @@ rejectTests = testGroup "refused, with a position"
 -- Lowering onto a CallItem
 -- ---------------------------------------------------------------------------
 
-lowered :: String -> IO (CallItem, [String])
+lowered :: String -> IO (CallItem, [Text.Text])
 lowered src = case parseCurlSnippet src of
     Left d -> assertFailure ("diagnostic: " ++ show d) >> fail "unreachable"
-    Right s -> either (\e -> assertFailure ("lowering: " ++ e) >> fail "unreachable") pure (lowerCurl s)
+    Right s -> either (\e -> assertFailure ("lowering: " ++ Text.unpack e) >> fail "unreachable") pure (lowerCurl s)
 
 headerOf :: String -> CallItem -> Maybe [BEL.Part]
 headerOf n ci = let RhsDict d = rqHeaders (ciRequestSpec ci) in HM.lookup (Text.pack n) d
@@ -220,9 +220,9 @@ lowerTests = testGroup "lowering"
             LexedUrlFull u -> assertEqual "url" "https://api.resend.com/emails" u
             other -> assertFailure ("url: " ++ show other)
         assertEqual "vars" (HM.fromList [("IMG_BASE64", [BEL.R "base64-file,./photo.png"])]) (varsOf ci)
-        assertBool "body template" ("\"content\": \"{{IMG_BASE64}}\"" `isInfixOf` rqBody rs)
+        assertBool "body template" ("\"content\": \"{{IMG_BASE64}}\"" `Text.isInfixOf` rqBody rs)
         assertEqual "content type kept, not defaulted" (Just [BEL.R "application/json"]) (headerOf "Content-Type" ci)
-        assertBool "warns about the literal key" (any ("Authorization" `isInfixOf`) warnings)
+        assertBool "warns about the literal key" (any ("Authorization" `Text.isInfixOf`) warnings)
     , testCase "a $NAME credential doesn't warn and becomes {{NAME}}" $ do
         (ci, warnings) <- lowered "curl -H \"Authorization: Bearer $KEY\" http://x/\n"
         assertEqual "warnings" [] warnings
@@ -250,7 +250,7 @@ lowerTests = testGroup "lowering"
     , testCase "a literal {{ is refused rather than read as a template" $
         case parseCurlSnippet "curl -d '{{x}}' http://x/\n" of
             Left d -> assertFailure (show d)
-            Right s -> assertBool "refused" (either ("'{{'" `isInfixOf`) (const False) (lowerCurl s))
+            Right s -> assertBool "refused" (either ("'{{'" `Text.isInfixOf`) (const False) (lowerCurl s))
     ]
 
 -- ---------------------------------------------------------------------------
@@ -261,10 +261,10 @@ emitTests :: TestTree
 emitTests = testGroup "--emit-hhs"
     [ testCase "the Resend snippet emits .hhs that parses back to the same request" $ do
         (ci, _) <- lowered (resendSnippet "https://api.resend.com/emails")
-        text <- either (\e -> assertFailure e >> fail "unreachable") pure (emitHhs ci)
+        text <- either (\e -> assertFailure (Text.unpack e) >> fail "unreachable") pure (emitHhs ci)
         r <- analyze (snippet text)
         case r of
-            Left err -> assertFailure ("emitted .hhs doesn't parse: " ++ err ++ "\n" ++ text)
+            Left err -> assertFailure ("emitted .hhs doesn't parse: " ++ Text.unpack err ++ "\n" ++ Text.unpack text)
             Right script -> case callItems script of
                 [back] -> do
                     let a = ciRequestSpec ci
@@ -272,7 +272,7 @@ emitTests = testGroup "--emit-hhs"
                     assertEqual "method" (rqMethod a) (rqMethod b)
                     assertEqual "vars" (varsOf ci) (varsOf back)
                     assertEqual "headers" (rqHeaders a) (rqHeaders b)
-                    assertEqual "body" (trim (rqBody a)) (trim (rqBody b))
+                    assertEqual "body" (Text.strip (rqBody a)) (Text.strip (rqBody b))
                 other -> assertFailure ("expected one call item, got " ++ show (length other))
     , testCase "a form body emits as a one-line text body with the same bytes" $
         emitsBack "curl -d 'a=1&b=2' http://x/\n" "`a=1&b=2`"
@@ -280,28 +280,27 @@ emitTests = testGroup "--emit-hhs"
         emitsBack "curl --data-binary @- http://x/ <<EOF\nline one\nline two\nEOF\n" "```"
     , testCase "a URL that starts with a variable emits .hhs that parses back" $ do
         (ci, _) <- lowered "curl \"$BASE/x\"\n"
-        text <- either (\e -> assertFailure e >> fail "unreachable") pure (emitHhs ci)
+        text <- either (\e -> assertFailure (Text.unpack e) >> fail "unreachable") pure (emitHhs ci)
         r <- analyze (snippet text)
         case r of
-            Left err -> assertFailure ("emitted .hhs doesn't parse: " ++ err ++ "\n" ++ text)
+            Left err -> assertFailure ("emitted .hhs doesn't parse: " ++ Text.unpack err ++ "\n" ++ Text.unpack text)
             Right script -> case callItems script of
                 [back] -> assertEqual "url" (rqUrl (ciRequestSpec ci)) (rqUrl (ciRequestSpec back))
                 other -> assertFailure ("expected one call item, got " ++ show (length other))
     , testCase "a URL with another scheme can't be emitted" $ do
         (ci, _) <- lowered "curl ftp://x/\n"
-        assertBool "refused" (either ("http" `isInfixOf`) (const False) (emitHhs ci))
+        assertBool "refused" (either ("http" `Text.isInfixOf`) (const False) (emitHhs ci))
     ]
   where
-    trim = reverse . dropWhile (`elem` (" \n" :: String)) . reverse . dropWhile (`elem` (" \n" :: String))
     -- The snippet emits .hhs holding the given line, which parses back to the
     -- same body, byte for byte.
     emitsBack src line = do
         (ci, _) <- lowered src
-        text <- either (\e -> assertFailure e >> fail "unreachable") pure (emitHhs ci)
-        assertBool ("emitted:\n" ++ text) (line `elem` lines text)
+        text <- either (\e -> assertFailure (Text.unpack e) >> fail "unreachable") pure (emitHhs ci)
+        assertBool ("emitted:\n" ++ Text.unpack text) (line `elem` Text.lines text)
         r <- analyze (snippet text)
         case r of
-            Left err -> assertFailure ("emitted .hhs doesn't parse: " ++ err ++ "\n" ++ text)
+            Left err -> assertFailure ("emitted .hhs doesn't parse: " ++ Text.unpack err ++ "\n" ++ Text.unpack text)
             Right script -> case callItems script of
                 [back] -> assertEqual "body" (rqBody (ciRequestSpec ci)) (rqBody (ciRequestSpec back))
                 other -> assertFailure ("expected one call item, got " ++ show (length other))

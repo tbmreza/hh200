@@ -36,6 +36,36 @@ Planned features live in `ROADMAP.md`, not here. Don't start one unless the owne
 - The fixes below must keep the existing suite passing. A fix that changes behaviour on purpose
   changes or adds the test that pins it, and says so in its commit.
 
+## Code style
+
+The owner chose these rules (Dec 2026). Code in `hh200/src/` follows them; keep it that way.
+
+- **No commented-out code.** Delete it; git keeps the old version. A `-- ??:` note is prose, not
+  code, and stays. The one exception is the `ensureNoActiveRun` call in `startRun`, which open fix 1
+  refers to.
+- **Extensions are turned on per module.** Every module lists its own `LANGUAGE` pragmas, `P.y`
+  included. There are no `default-extensions`, so a file reads the same in ghci, the LSP, or a
+  copy-paste.
+- **Every import has a name list or is qualified.** The exceptions are vocabulary modules:
+  `Options.Applicative`, the `Language.LSP.*` modules, and the project's own `Hh200.Types`. For an
+  exact list, build with `--ghc-options=-ddump-minimal-imports` and read the `.imports` files under
+  `.stack-work/dist/.../build/`.
+- **Text, not String.** Record fields and module APIs (errors, diagnostics, labels, rendered output)
+  use `Text`. String stays only where something forces it, and gets converted at the edge: the Alex
+  lexer's tokens and the happy parser (`L.x`, `P.y`), Curl's shell tokenizer and its parsed
+  snippet, character-level helpers in Scanner, `FilePath`, argv and the environment (optparse,
+  `getEnvironment`), `show`, and the gitrev splice in `Version`.
+- **No `undefined` in `src/`.** An unfinished command exits with a clear error (see `analyze`).
+- **CLI errors go through `dieWith`** (`Cli.hs`), which prints `error: MSG` and exits 1.
+- **No partial functions on paths that take user input** (flags, files, HTTP, scripts). Use
+  `readMaybe`, pattern matches, or a `Maybe`/`Either` result. `error` is allowed only for a real
+  invariant, such as a file embedded at compile time.
+- **No global state, no `Debug.Trace`.** What a run shares goes through its context: messages go
+  through the run's `Reporter` (`Execution.hs`), which holds the stderr lock and the `HH200_DEBUG`
+  switch, and is created once per run and passed in `CourierCtx`.
+- A record built without one of its fields is only a warning here (`-Wmissing-fields`), and the
+  missing field is a crash at runtime. Treat that warning as an error in new code.
+
 ## Open fixes
 
 Checked against the code at `6b4d5eb` (Nov 2026); the other fixes from that check have landed.

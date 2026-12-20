@@ -40,7 +40,7 @@ import           System.Timeout (timeout)
 
 import           Hh200.Control (ControlSignal (..), controlSocketPath, parseControlSignal, startControlListener)
 import           Hh200.Database (initDb, closeDb, insertRun, finishRun, getLatestRunningRun, RunRow (..), RREndTime (..), insertCapturedRequest, CapturedRequest (..))
-import           Hh200.Execution (AssertionFailure, CaptureCtx (..), CourierCtx (..), runScriptFinalEnv)
+import           Hh200.Execution (AssertionFailure, CaptureCtx (..), CourierCtx (..), newReporter, runScriptFinalEnv)
 import           Hh200.Inputs (ScriptInputError, seedEnv)
 import qualified BEL
 import qualified Data.ByteString.Lazy as BL
@@ -101,16 +101,16 @@ runPlan req
     | otherwise = do
         mPath <- resolveScriptPath (Text.unpack (reqScript req))
         case mPath of
-            Left e -> pure $ planInvalid [((1, 1) :: (Int, Int), Text.unpack e)]
+            Left e -> pure $ planInvalid [((1, 1) :: (Int, Int), e)]
             Right path -> do
                 exists <- doesFileExist path
                 if not exists
-                    then pure $ planInvalid [((1, 1) :: (Int, Int), "file not found: " ++ path)]
+                    then pure $ planInvalid [((1, 1) :: (Int, Int), "file not found: " <> Text.pack path)]
                     else do
                         mScript <- analyze path
                         case mScript of
                             Left err -> do
-                                content <- readFile path
+                                content <- Text.pack <$> readFile path
                                 diags <- diagnostics content
                                 let errs = if null diags
                                         then [((1, 1) :: (Int, Int), err)]
@@ -119,10 +119,10 @@ runPlan req
                             Right script ->
                                 pure $ planOk (reqNvu req) (reqDuration req) (length (callItems script))
 
-planInvalid :: [((Int, Int), String)] -> Value
+planInvalid :: [((Int, Int), Text)] -> Value
 planInvalid diags = object
     [ "scriptValid" .= False
-    , "errors" .= [ object [ "line" .= (l :: Int), "column" .= (c :: Int), "message" .= Text.pack m ]
+    , "errors" .= [ object [ "line" .= (l :: Int), "column" .= (c :: Int), "message" .= m ]
                   | ((l, c), m) <- diags ]
     ]
 
@@ -134,20 +134,20 @@ planOk nvu duration nCallItems = object
     , "wallClock" .= wallClock
     , "rateLimit" .= object [ "known" .= False, "reason" .= rateReason ]
     , "totalRequests" .= totalRequests
-    , "rateLimitSource" .= ("none" :: String)
+    , "rateLimitSource" .= ("none" :: Text)
     , "callItems" .= nCallItems
     ]
   where
-    wallClock :: String
-    wallClock = if duration <= 0 then "single-shot" else show duration ++ " seconds"
+    wallClock :: Text
+    wallClock = if duration <= 0 then "single-shot" else Text.pack (show duration) <> " seconds"
 
-    rateReason :: String
+    rateReason :: Text
     rateReason = "resolved from the script header/environment (hh200 analyze), not yet available in the UI"
 
     totalRequests :: Value
     totalRequests
         | duration <= 0 = object [ "known" .= True, "value" .= (max 0 nvu * nCallItems) ]
-        | otherwise     = object [ "known" .= False, "reason" .= ("depends on the resolved rate limit" :: String) ]
+        | otherwise     = object [ "known" .= False, "reason" .= ("depends on the resolved rate limit" :: Text) ]
 
 -- | Magic values for a freshly-inserted run row.
 defaultRunName :: Text
@@ -168,7 +168,7 @@ validateRequest req
 resolveScript :: RunRequest -> ExceptT StartError IO (FilePath, Script)
 resolveScript req = do
     path <- liftEither' StartRejected (resolveScriptPath (Text.unpack (reqScript req)))
-    script <- liftEither' (StartRejected . Text.pack) (analyze path)
+    script <- liftEither' StartRejected (analyze path)
     pure (path, script)
 
 -- | ??: specify the why and the when of ensuring no active runs.
@@ -247,15 +247,16 @@ launchWorkers conn runId inputs script sock nvu duration rampUp = do
         Right stopL -> pure stopL
         Left why -> do
             hPutStrLn stderr ("warning: control socket unavailable for run " ++ show runId
-                ++ " (" ++ why ++ "); pause/resume/stop will not reach it")
+                ++ " (" ++ Text.unpack why ++ "); pause/resume/stop will not reach it")
             pure (pure ())
     drawer <- replicateM nvu newEmptyMVar
     newMgr <- Http.managerFactory (riTls inputs)
     (capCtx, flushCapture) <- startCapture conn runId
+    reporter <- newReporter
     forM_ (zip [0 ..] drawer) $ \(workerId, hole) -> do
         _ <- forkIO $ do
             when (workerId > 0) $ threadDelay (staggerMicros rampUp nvu workerId)
-            courier (Just (capCtx workerId)) newMgr inputs script (cue, duration) hole
+            courier reporter (Just (capCtx workerId)) newMgr inputs script (cue, duration) hole
         pure ()
 
     when (duration > 0) $ do
@@ -340,8 +341,9 @@ runForeground onStart fr = do
     let stop = atomically (writeTVar cue Stopped)
     drawer <- replicateM (frNvu fr) newEmptyMVar
     newMgr <- Http.managerFactory (riTls (frInputs fr))
+    reporter <- newReporter
     forM_ (zip [0 ..] drawer) $ \(workerId, hole) ->
-        forkIO $ courier (fmap (\(_, capCtx, _) -> capCtx workerId) recording)
+        forkIO $ courier reporter (fmap (\(_, capCtx, _) -> capCtx workerId) recording)
                          newMgr (frInputs fr) (frScript fr) (cue, frDuration fr) hole
     onStart stop
 
@@ -355,7 +357,7 @@ runForeground onStart fr = do
     stopListening <- case listening of
         Right stopL -> pure stopL
         Left why -> do
-            hPutStrLn stderr ("warning: control socket unavailable (" ++ why
+            hPutStrLn stderr ("warning: control socket unavailable (" ++ Text.unpack why
                 ++ "); pause/resume/stop will not reach this run")
             pure (pure ())
 
@@ -399,8 +401,10 @@ fetchBody inputs script
     | otherwise = do
         r <- try $ do
             mgr <- Http.newManager (riTls inputs)
+            reporter <- newReporter
             let ctx = CourierCtx { courierName = "hh200a", courierCapture = Nothing
-                                 , courierFiles = riFiles inputs, courierManager = mgr }
+                                 , courierFiles = riFiles inputs, courierManager = mgr
+                                 , courierReporter = reporter }
             final <- runScriptFinalEnv ctx script (seedEnv inputs)
             pure (HC.responseBody (BEL.storedResponse final))
         case r of

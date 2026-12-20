@@ -6,6 +6,7 @@
 -- partial script); and no run recorded.
 module FetchBodySpec (spec) where
 
+import qualified Data.Text as Text
 import           Control.Concurrent (forkIO, killThread)
 import           Control.Exception (bracket)
 import           Control.Monad (forever, void)
@@ -90,8 +91,8 @@ binBody = BL.pack [0 .. 255]
 
 fetch :: Int -> String -> IO (Maybe BL.ByteString)
 fetch port src = do
-    parsed <- analyze (snippet (replaceStr "PORT" (show port) src))
-    script <- either (\e -> assertFailure ("fixture does not parse: " ++ e) >> fail "unparsed") pure parsed
+    parsed <- analyze (snippet (Text.pack (replaceStr "PORT" (show port) src)))
+    script <- either (\e -> assertFailure ("fixture does not parse: " ++ Text.unpack e) >> fail "unparsed") pure parsed
     fetchBody defaultRunInputs script
 
 -- | A fresh database (so "no runs row" means this test's) and the fixture server.

@@ -9,6 +9,7 @@ import Control.Monad (void)
 import qualified Data.HashMap.Strict as HM
 import qualified BEL
 import Data.List (isInfixOf)
+import qualified Data.Text as Text
 
 import Hh200.Types as Hh
 import Hh200.Scanner as Hh
@@ -34,7 +35,7 @@ spec = testGroup "Scanner and Parser"
 
 -- | The script 'Hh.analyze' makes of a source; the test fails with its error otherwise.
 parsed :: String -> IO Hh.Script
-parsed src = Hh.analyze (Hh.snippet src) >>= either (assertFailure . ("Failed to parse: " ++)) pure
+parsed src = Hh.analyze (Hh.snippet (Text.pack src)) >>= either (assertFailure . ("Failed to parse: " ++) . Text.unpack) pure
 
 -- | The only call item of a script.
 onlyItem :: String -> IO Hh.CallItem
@@ -47,7 +48,7 @@ onlyItem src = do
 -- | 'Hh.analyze' refuses the source.
 refused :: String -> Assertion
 refused src = do
-    r <- Hh.analyze (Hh.snippet src)
+    r <- Hh.analyze (Hh.snippet (Text.pack src))
     either (const (pure ())) (assertFailure . ("Should have failed to parse: " ++) . show) r
 
 testScanner_lrBasic :: TestTree
@@ -87,7 +88,7 @@ testScanner_lrMustache = testGroup "Lexer and Parser - Mustache"
   , testCase "a URL with unbalanced templates stays whole" $
       mapM_ (\u -> do
                 (url, _) <- onlyRequest ("GET " ++ u ++ "\n")
-                assertEqual u (Hh.LexedUrlFull u) url)
+                assertEqual u (Hh.LexedUrlFull (Text.pack u)) url)
           [ "http://x/{{id"            -- open, no close
           , "http://x/id}}"            -- close, no open
           , "http://x/{{a}}{{b}"       -- two opens, one close
@@ -144,7 +145,7 @@ testScanner_vars = testGroup "[Vars] square"
               assertEqual "names" ["IMG", "KIND"] (sortText (HM.keys d))
               assertEqual "IMG value" [BEL.R "base64-file,photo.png"] (HM.lookupDefault [] "IMG" d)
           _ -> assertFailure "expected a Vars square"
-      assertBool "body kept" (not (null (Hh.rqBody rs)))
+      assertBool "body kept" (not (Text.null (Hh.rqBody rs)))
   , testCase "[Vars] sits beside other request squares" $ do
       rs <- Hh.ciRequestSpec <$> onlyItem "POST http://localhost/x\n[Query]\nq: 1\n[Vars]\nA: b\n"
       assertBool "query" (isJustSq (Hh.sqQuery (Hh.rqSquares rs)))
@@ -172,7 +173,7 @@ testScanner_vars = testGroup "[Vars] square"
         ]
 
 -- | The URL and body of the only call item in a script.
-onlyRequest :: String -> IO (Hh.LexedUrl, String)
+onlyRequest :: String -> IO (Hh.LexedUrl, Text.Text)
 onlyRequest src = do
     rs <- Hh.ciRequestSpec <$> onlyItem src
     pure (Hh.rqUrl rs, Hh.rqBody rs)
@@ -214,9 +215,9 @@ testScanner_templatedUrl = testGroup "a URL starting with a template"
 -- | The start of the first diagnostic, when the script doesn't parse.
 diagnosticAt :: String -> IO (Maybe (Int, Int), String)
 diagnosticAt input = do
-    r <- Hh.parseWithDiagnostics input
+    r <- Hh.parseWithDiagnostics (Text.pack input)
     pure $ case r of
-        Left (d : _) -> let Hh.SrcSpan p _ = Hh.diagSpan d in (Just p, Hh.diagMessage d)
+        Left (d : _) -> let Hh.SrcSpan p _ = Hh.diagSpan d in (Just p, Text.unpack (Hh.diagMessage d))
         _ -> (Nothing, "")
 
 testScanner_itemNames :: TestTree
@@ -259,7 +260,7 @@ testScanner_itemNames = testGroup "item names and dependencies"
     namesAndDeps sc = [ (Hh.ciName ci, Hh.ciDeps ci) | ci <- Hh.callItems sc ]
 
 -- | The body of a script's only request.
-onlyBody :: String -> IO String
+onlyBody :: String -> IO Text.Text
 onlyBody src = Hh.rqBody . Hh.ciRequestSpec <$> onlyItem src
 
 testScanner_textBody :: TestTree

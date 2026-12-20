@@ -1,7 +1,6 @@
 -- goal: subcommand generate writes latest-report.json
 -- asserts xdg installed sqlite
 {-# LANGUAGE DuplicateRecordFields #-}
--- {-# LANGUAGE NoFieldSelectors #-}
 {-# LANGUAGE NamedFieldPuns #-}
 {-# LANGUAGE OverloadedStrings #-}
 {-# LANGUAGE ScopedTypeVariables #-}
@@ -11,6 +10,7 @@ module Hh200.Cli
   ( cli
   , mkArgs
   , go, Args(..)
+  , MainThread(..), AnalyzeOptions(..), OutputFormat(..)
   ) where
 
 
@@ -22,11 +22,13 @@ import           System.IO (BufferMode (..), hPutStrLn, hSetBinaryMode, hSetBuff
 import qualified System.IO (hFlush)
 import           System.Directory (getCurrentDirectory, doesFileExist)
 import           System.Environment (getEnvironment)
-import           System.FilePath (takeDirectory, takeFileName)
+import           System.FilePath (takeDirectory, takeFileName, (</>))
 import           Hh200.Inputs (RunInputs (..), FilePolicy (..), externalVars, parseVarArg)
 import qualified Data.Aeson as Json (encode)
 import           Data.Maybe (fromMaybe)
 import           Data.Text (Text, pack)
+import qualified Data.Text as Text
+import qualified Data.Text.IO as TIO
 import qualified Data.ByteString.Lazy as BL
 
 
@@ -101,7 +103,7 @@ inst = info (helper <*> (subcommands <|> mainCommand))
       ( command "browse"   (info (helper <*> subBrowse)   (progDesc "Launch the dashboard"))
      <> command "generate" (info (helper <*> subGenerate) (progDesc "Write an HTML report"))
      <> command "lsp"      (info (helper <*> subLsp)      (progDesc "Run the language server (stdio by default)"))
-     <> command "analyze"  (info (helper <*> subAnalyze)  (progDesc "Resolve config / static-check without running side effects"))
+     <> command "analyze"  (info (helper <*> subAnalyze)  (progDesc "Resolve config / static-check without running side effects (not implemented yet)"))
       )
 
     subBrowse :: Parser Args
@@ -282,13 +284,15 @@ mcpStdioFlag :: Parser Bool
 mcpStdioFlag = switch
     (long "mcp-stdio" <> help "Run hh200 MCP control server over stdio")
 
---         <*> optional ((\n a -> a { nvu = n, duration = 0 }) <$>
---                       option auto ( long "shotgun"
---                                  <> help "Alias for --nvu=N --duration=0"
---                                  <> metavar "N" ))
-
+-- | Create @path@ if it doesn't exist, leaving an existing file's contents alone.
 touch :: FilePath -> IO ()
-touch = undefined
+touch path = appendFile path ""
+
+-- | Report a fatal CLI error on stderr as @error: MSG@ and exit with status 1.
+dieWith :: Text -> IO a
+dieWith msg = do
+    TIO.hPutStrLn stderr ("error: " <> msg)
+    exitWith (ExitFailure 1)
 
 -- go and goMode indirection: debug programming directly in Script structs.
 go :: Args -> IO ()
@@ -321,7 +325,7 @@ go Args { mode = Lsp { lspTcp = Just port } } = runTcp port
 
 -- Browse/dashboard mode.
 -- hh200 browse
-go Args { mode = Browse { browsePort } } = startServer (show browsePort)
+go Args { mode = Browse { browsePort } } = startServer browsePort
 
 -- 
 -- hh200 generate
@@ -329,7 +333,7 @@ go Args { mode = Generate { generateOut } } = do
     conn <- initDb
     res <- AppDb.joinLatestReport conn
 
-    out <- maybe getCurrentDirectory
+    out <- maybe ((</> "latest-report.json") <$> getCurrentDirectory)
                  pure
                  generateOut
 
@@ -350,83 +354,70 @@ go Args { mode = Analyze { analyzeOpts } } = runAnalyze analyzeOpts
 -- curl snippet, run without a shell, or printed as .hhs.
 -- hh200 --curl send.sh [--emit-hhs]
 go args@Args { curlSnippet = True, source = Just src } = do
-    text <- if src == "-" then getContents else do
+    text <- fmap pack $ if src == "-" then getContents else do
         exists <- doesFileExist src
         if exists then readFile src else do
-            hPutStrLn stderr $ "error: file not found: " ++ src
-            exitWith (ExitFailure 1)
+            dieWith ("file not found: " <> pack src)
     case Curl.curlToScript text of
         Left d -> do
             let (l, c) = spanStart (diagSpan d)
-            hPutStrLn stderr (src ++ ":" ++ show l ++ ":" ++ show c ++ ": error: " ++ diagMessage d)
+            TIO.hPutStrLn stderr (pack (src ++ ":" ++ show l ++ ":" ++ show c) <> ": error: " <> diagMessage d)
             exitWith (ExitFailure 1)
         Right (script, warnings) -> do
-            mapM_ (\w -> hPutStrLn stderr ("warning: " ++ w)) warnings
+            mapM_ (\w -> TIO.hPutStrLn stderr ("warning: " <> w)) warnings
             if emitHhs args
                 then case mapM Curl.emitHhs (callItems script) of
-                    Right outs -> putStr (concat outs)
+                    Right outs -> TIO.putStr (Text.concat outs)
                     Left err -> do
-                        hPutStrLn stderr ("error: " ++ err)
-                        exitWith (ExitFailure 1)
+                        dieWith err
                 else goMode script args
 
 go Args { emitHhs = True } = do
-    hPutStrLn stderr "error: --emit-hhs needs --curl SOURCE"
-    exitWith (ExitFailure 1)
+    dieWith "--emit-hhs needs --curl SOURCE"
 
 -- Script execution.
 -- hh200 flow.hhs
--- go args@Args { duration = 1, call = False, rps = False, source = Just path } = do
 go args@Args { duration = 1, call = False, source = Just path } = do
     exists <- doesFileExist path
     if not exists then do
-        hPutStrLn stderr $ "error: file not found: " ++ path
-        exitWith (ExitFailure 1)
+        dieWith ("file not found: " <> pack path)
     else do
         analyzed <- Scanner.analyze path
         case analyzed of
             Right script -> goMode script args
             Left err -> do
-                hPutStrLn stderr ("error: " ++ err)
-                exitWith (ExitFailure 1)
+                dieWith err
 
 -- Inline program execution.
 -- hh200 --call "GET http://localhost:9999/health"
 go args@Args { call = True, source = Just snip } = do
-    analyzed <- Scanner.analyze (snippet snip)
+    analyzed <- Scanner.analyze (snippet (pack snip))
     case analyzed of
         Right script -> goMode script args
         Left err -> do
-            hPutStrLn stderr ("error: " ++ err)
-            exitWith (ExitFailure 1)
+            dieWith err
 
--- Shotgun.
--- hh200 flow.hhs --nvu=4 --duration=0
-        -- Just script  -> testShotgun n script
 -- Load test mode.
 -- hh200 flow.hhs --duration=30
 go args@Args { duration = _n, call = False, source = Just path } = do
     mScript <- Scanner.analyze path
     case mScript of
         Left err -> do
-            hPutStrLn stderr ("error: " ++ err)
-            exitWith (ExitFailure 1)
-        -- Right script  -> trace "this goMode!!!!" $ goMode script args
+            dieWith err
         Right script  -> goMode script args
 
 -- Verifiable with `echo $?` which prints last exit code in shell.
 go _ = exitWith (ExitFailure 1)
 
 -- | Resolve config / static-check a script without executing its side effects.
--- Body is intentionally stubbed; the signature is the contract. Future work:
+-- Not implemented yet: it exits with an error. Future work:
 -- reuse `Scanner.analyze` + `Validate`, then render per 'OutputFormat'.
 runAnalyze :: AnalyzeOptions -> IO ()
 runAnalyze (AnalyzeOptions mSrc _fmt _out) =
     case mSrc of
         Nothing -> do
-            hPutStrLn stderr "error: hh200 analyze requires a SOURCE path"
-            exitWith (ExitFailure 1)
-        Just path -> undefined path
+            dieWith "hh200 analyze requires a SOURCE path"
+        Just _ -> dieWith "hh200 analyze is not implemented yet"
 
 goMode :: Script -> Args -> IO ()
 
@@ -448,16 +439,15 @@ goMode script args = do
         cliVars <- case mapM parseVarArg (vars args) of
             Right vs -> pure vs
             Left err -> do
-                hPutStrLn stderr ("error: " ++ err)
-                exitWith (ExitFailure 1)
+                dieWith err
         let baseDir = if call args then "." else maybe "." takeDirectory (source args)
             tls = Http.TlsOptions { Http.tlsCaCerts = caCerts args, Http.tlsInsecure = insecure args }
         -- A bad --cacert is reported here: inside a run it would only fail
         -- the worker.
         forM_ (caCerts args) $ \p -> Http.loadCaStore p >>= either
-            (\err -> hPutStrLn stderr ("error: " ++ err) >> exitWith (ExitFailure 1))
+            dieWith
             (const (pure ()))
-        mapM_ (hPutStrLn stderr) (Http.tlsWarnings tls)
+        mapM_ (TIO.hPutStrLn stderr) (Http.tlsWarnings tls)
         pure RunInputs
             { riVars = externalVars environment cliVars
             , riFiles = FilePolicy { fpBaseDir = baseDir, fpRoot = Nothing }
@@ -505,16 +495,6 @@ cliRunName args = case source args of
     _ -> defaultRunName
 
 
--- -- persistMetrics :: Db.Connection -> TQueue LiveEvent -> Flag -> IO ()
--- -- persistMetrics conn e shutdownFlag = loop
--- persistMetrics :: Connection -> IO ()
--- persistMetrics conn = loop
--- -- flushTQueue :: TQueue a -> STM [a]
---     where
---     loop = do
---         case True of
---             True -> pure ()
-
 -- Globally interruptible worker(s) running Script.
 -- Worker(s) are dropped after the last CallItem.
 
@@ -523,7 +503,6 @@ mkArgs = Args { mode = HttpLoad
               , source = Nothing
               , version = False
               , call = False
-              -- , rps = False
               , nvu = 1
               , duration = 0
               , lsp = Nothing
@@ -535,5 +514,4 @@ mkArgs = Args { mode = HttpLoad
               , insecure = False
               , caCerts = []
               , output = Nothing
-              -- , browse = Nothing
               }

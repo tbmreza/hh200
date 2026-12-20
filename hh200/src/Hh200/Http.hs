@@ -1,3 +1,4 @@
+{-# LANGUAGE OverloadedStrings #-}
 -- | The HTTP client behind every request a run sends: TLS options, and the
 -- managers (connection pools) the virtual users send through.
 module Hh200.Http
@@ -24,6 +25,8 @@ import           Data.X509.CertificateStore (CertificateStore, readCertificateSt
 import           System.X509 (getSystemCertificateStore)
 import           Network.HTTP.Types.Status (Status)
 import qualified Data.ByteString.Lazy as LBS
+import           Data.Text (Text)
+import qualified Data.Text as Text
 
 type Manager = HC.Manager
 type Request = HC.Request
@@ -75,7 +78,7 @@ managerSettings opts
     | null (tlsCaCerts opts) = withContext (NC.TLSSettingsSimple False False False TLS.defaultSupported)
     | otherwise = do
         system <- getSystemCertificateStore
-        extra <- mapM (\p -> either (ioError . userError) pure =<< loadCaStore p) (tlsCaCerts opts)
+        extra <- mapM (\p -> either (ioError . userError . Text.unpack) pure =<< loadCaStore p) (tlsCaCerts opts)
         -- crypton-connection fills in the server name per connection, so the
         -- hostname is still checked against the certificate.
         let params = (TLS.defaultParamsClient "" "")
@@ -92,13 +95,13 @@ managerSettings opts
 
 -- | Read a @--cacert@ path: a PEM file (one or more certificates) or a
 -- directory of them.
-loadCaStore :: FilePath -> IO (Either String CertificateStore)
+loadCaStore :: FilePath -> IO (Either Text CertificateStore)
 loadCaStore path = maybe (Left msg) Right <$> readCertificateStore path
-  where msg = "--cacert " ++ path ++ ": no PEM certificates found (missing file, or not PEM?)"
+  where msg = "--cacert " <> Text.pack path <> ": no PEM certificates found (missing file, or not PEM?)"
 
 -- | What to tell the user before a run with these options. Today: a warning
 -- for --insecure.
-tlsWarnings :: TlsOptions -> [String]
+tlsWarnings :: TlsOptions -> [Text]
 tlsWarnings opts =
     [ "warning: --insecure: TLS certificates are not verified; anyone in the path can impersonate the server"
     | tlsInsecure opts ]

@@ -1,3 +1,4 @@
+{-# LANGUAGE OverloadedStrings #-}
 {-# LANGUAGE ScopedTypeVariables #-}
 
 -- | The run control channel: a Unix domain socket that receives the words
@@ -19,9 +20,13 @@ import           Control.Exception (IOException, SomeException, bracketOnError, 
 import           Control.Monad (forever, unless, void)
 import qualified Data.ByteString.Char8 as C8
 import qualified Data.ByteString.Lazy as BL
-import           Data.Char (isSpace)
 import           Data.Maybe (fromMaybe)
-import           Network.Socket
+import           Data.Text (Text)
+import qualified Data.Text as Text
+import qualified Data.Text.Encoding as TE
+import           Data.Text.Encoding.Error (lenientDecode)
+import           Network.Socket ( accept, bind, close, connect, defaultProtocol, listen, socket
+                               , Family (AF_UNIX), SockAddr (SockAddrUnix), SocketType (Stream) )
 import qualified Network.Socket.ByteString as NBS
 import qualified Network.Socket.ByteString.Lazy as NBSL
 import           System.Environment (lookupEnv)
@@ -47,15 +52,13 @@ data ControlSignal = SigPause | SigResume | SigStop
 
 -- | Recognise a control message, ignoring surrounding whitespace so that
 -- @echo stop | nc -U \/tmp\/uds_socket@ works too.
-parseControlSignal :: String -> Maybe ControlSignal
+parseControlSignal :: Text -> Maybe ControlSignal
 parseControlSignal raw =
-    case trim raw of
+    case Text.strip raw of
         "pause"  -> Just SigPause
         "resume" -> Just SigResume
         "stop"   -> Just SigStop
         _        -> Nothing
-  where
-    trim = dropWhile isSpace . reverse . dropWhile isSpace . reverse
 
 -- | Listen on @path@ and hand every received message to @handler@.
 --
@@ -65,7 +68,7 @@ parseControlSignal raw =
 --
 -- On success the result is the action that stops listening and removes the
 -- socket file; call it when the run ends.
-startControlListener :: FilePath -> (String -> IO ()) -> IO (Either String (IO ()))
+startControlListener :: FilePath -> (Text -> IO ()) -> IO (Either Text (IO ()))
 startControlListener path handler = do
     cleared <- clearStaleSocket path
     case cleared of
@@ -76,7 +79,7 @@ startControlListener path handler = do
                     listen sock 8
                     pure sock)
             case r of
-                Left (e :: IOException) -> pure (Left (show e))
+                Left (e :: IOException) -> pure (Left (Text.pack (show e)))
                 Right sock -> do
                     tid <- forkIO (acceptLoop sock)
                     pure (Right (stop tid sock))
@@ -89,7 +92,7 @@ startControlListener path handler = do
     readAll client acc = do
         chunk <- NBS.recv client 4096
         if C8.null chunk
-            then unless (C8.null acc) (handler (C8.unpack acc))
+            then unless (C8.null acc) (handler (TE.decodeUtf8With lenientDecode acc))
             else readAll client (acc <> chunk)
 
     stop tid sock = do
@@ -101,7 +104,7 @@ startControlListener path handler = do
 -- live one or a non-socket. (network's 'bind' already retries over a dead
 -- socket file; checking first lets us refuse a regular file at that path and
 -- say which case we hit.)
-clearStaleSocket :: FilePath -> IO (Either String ())
+clearStaleSocket :: FilePath -> IO (Either Text ())
 clearStaleSocket path = do
     exists <- fileExist path
     if not exists
@@ -109,13 +112,13 @@ clearStaleSocket path = do
         else do
             st <- getSymbolicLinkStatus path
             if not (isSocket st)
-                then pure (Left (path ++ " exists and is not a socket"))
+                then pure (Left (Text.pack path <> " exists and is not a socket"))
                 else do
                     live <- try (controlSocketWriter path BL.empty)
                     case live of
-                        Right () -> pure (Left ("another hh200 run is already listening on " ++ path))
+                        Right () -> pure (Left ("another hh200 run is already listening on " <> Text.pack path))
                         Left (_ :: SomeException) -> do
                             r <- try (removeLink path)
                             pure $ case r of
                                 Right () -> Right ()
-                                Left (e :: IOException) -> Left ("cannot remove stale " ++ path ++ ": " ++ show e)
+                                Left (e :: IOException) -> Left ("cannot remove stale " <> Text.pack path <> ": " <> Text.pack (show e))
