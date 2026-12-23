@@ -16,7 +16,8 @@ response  := ["HTTP" codes newline] [headers] [squares] [body] newline
   so one script can target several hosts: `GET {{BASE}}/api/feed`. The
   template must render to the start of a URL, scheme included. Without a
   method, a line starting with `{` is a body.
-- `codes` is a list of expected status codes; default `200`.
+- `codes` is a list of expected status codes, three digits each; default `200`.
+  The reason phrase isn't written: `HTTP 404`, not `HTTP 404 Not Found`.
 - `url` ends at the first space: write one as `%20`. `[Query]` entries are added
   to a query the URL already has.
 - `headers` are `Key: value` lines. A repeated name in the headers, `[Query]`,
@@ -27,13 +28,31 @@ response  := ["HTTP" codes newline] [headers] [squares] [body] newline
   name repeated in `[Vars]` or `[Captures]` takes its last value.
 - A response `body` is a subset of the JSON to expect; `null` matches only
   `null`.
-- Redirects are followed. One to another host goes without `Authorization`,
+- Redirects are followed, unless `codes` names one (301, 302, 303, 307, 308):
+  then the response is the redirect itself, so `HTTP 302` with `Location: /new`
+  checks where it points. A followed one to another host goes without `Authorization`,
   `Cookie` and the other credential headers (names ending in `api-key`,
   `-token`, `-secret`).
 - `body` is a JSON `{ ... }` object, or text: see [Text bodies](#text-bodies).
 - Request `squares`: `[Configs] [Query] [Form]|[FormParams]
   [MultipartFormData] [Cookies] [Vars]`.
 - Response `squares`: `[Captures] [Asserts]`.
+- `[Configs]` takes `timeout: 60s` (or `500ms`, `2m`): how long the whole
+  response may take, redirects and body included. Without it, only the
+  start of the response is limited, to 30 s.
+- `[Configs]` also takes `events: 3`, for a stream of server-sent events that
+  may never end: the response is complete after 3 events, and hh200 closes the
+  connection. The checks then run, and the body is those events. Fewer before
+  the stream ends or the `timeout` (30 s if not set) is a failure. Comments and
+  events without `data` don't count. The body isn't JSON, so `jsonpath` doesn't
+  read it.
+
+`hh200 --call SCRIPT` takes the script itself, or `-` to read it from stdin. It
+prints the last response body if every check passed, and records nothing
+without `--record`. A request without a body is sent without a `Content-Type`.
+
+A script that doesn't compile sends nothing: hh200 prints where it stopped and
+a hint, and exits with 2. A failed request or check exits with 1.
 
 ## Text bodies
 
@@ -69,6 +88,20 @@ as `application/json`. Set `Content-Type` to send it as something else.
 
 A line of words under a request, without backticks, doesn't parse: before
 text bodies, `data on stdin` was read as three empty headers.
+
+## Literal braces
+
+`\{{` is a literal `{{`, in a body and in the values of headers and sections:
+
+```hhs
+POST http://localhost:8080/templates
+{ "text": "Dear \{{customer}}, from {{SENDER}}" }
+```
+
+sends `Dear {{customer}}, from ` and the value of `SENDER`. A lone `}}` needs
+nothing. For a backslash right before a template, write two: `C:\\{{DIR}}`. In a
+URL, write `%7B%7B`. An expected response body has no templates, so `{{` is
+already literal there.
 
 ## Item names
 

@@ -122,7 +122,7 @@ scanBalanced n inStr (c:cs) acc
 -- The lines between the fences are the body, byte for byte, each with its own
 -- line ending, so the body above is @"data on stdin\n"@. The fences must stand
 -- alone on their lines (trailing spaces aside). The token keeps the length of
--- its source, fences included, for 'Hh200.Scanner.tokenSpan'.
+-- its source, fences included, for 'tokenSpan'.
 tokFencedText :: AlexInput -> Int -> Alex Token
 tokFencedText (p, _, _, s) len = do
     let afterOpen = drop len s
@@ -275,4 +275,83 @@ data Token =
   | EOF        AlexPosn
   | LEX_ERROR  AlexPosn String
     deriving (Eq, Show)
+
+-- | Where a token starts.
+getPos :: Token -> AlexPosn
+getPos t = case t of
+    LN p -> p
+    DIGITS p _ -> p
+    IDENTIFIER p _ -> p
+    SEP p -> p
+    METHOD p _ -> p
+    VERSION p _ -> p
+    BRACE_OPN p -> p
+    BRACE_CLS p -> p
+    PAREN_OPN p -> p
+    PAREN_CLS p -> p
+    LIST_OPN p -> p
+    LIST_CLS p -> p
+    COLON p -> p
+    QUOTE p -> p
+    KW_THEN p -> p
+    KW_HTTP p -> p
+    KW_CONFIGS p -> p
+    KW_QUERY p -> p
+    KW_FORM p -> p
+    KW_COOKIES p -> p
+    KW_VARS p -> p
+    KW_MULTIPART p -> p
+    KW_CAPTURES p -> p
+    KW_ASSERTS p -> p
+    URL p _ -> p
+    QUOTED p _ -> p
+    BRACED p _ -> p
+    BRACE_ENCLOSED p _ -> p
+    TEXT_BLOCK p _ _ -> p
+    RHS p _ -> p
+    JSONPATH p _ -> p
+    LINE p _ -> p
+    LEX_ERROR p _ -> p
+    EOF p -> p
+
+-- | A token's character offset and source length.
+tokenSpan :: Token -> (Int, Int)
+tokenSpan t = (offset, len)
+    where
+    (AlexPn offset _ _) = getPos t
+    len = case t of
+        LN _ -> 1
+        DIGITS _ s -> length s
+        IDENTIFIER _ s -> length s
+        SEP _ -> 1
+        METHOD _ s -> length s
+        VERSION _ s -> length s
+        BRACE_OPN _ -> 1
+        BRACE_CLS _ -> 1
+        PAREN_OPN _ -> 1
+        PAREN_CLS _ -> 1
+        LIST_OPN _ -> 1
+        LIST_CLS _ -> 1
+        COLON _ -> 1
+        QUOTE _ -> 1
+        KW_THEN _ -> 4
+        KW_HTTP _ -> 4
+        KW_CONFIGS _ -> 7 -- Configs
+        KW_QUERY _ -> 5 -- Query
+        KW_FORM _ -> 4 -- Form (also FormParams)
+        KW_COOKIES _ -> 7 -- Cookies
+        KW_VARS _ -> 4 -- Vars
+        KW_MULTIPART _ -> 17 -- MultipartFormData
+        KW_CAPTURES _ -> 8 -- Captures
+        KW_ASSERTS _ -> 7 -- Asserts
+        URL _ s -> length s
+        QUOTED _ s -> length s -- includes quotes
+        BRACED _ s -> length s -- includes braces
+        BRACE_ENCLOSED _ s -> length s
+        TEXT_BLOCK _ n _ -> n -- fences included
+        RHS _ s -> length s -- includes colon
+        JSONPATH _ s -> length s
+        LINE _ s -> length s -- includes >
+        LEX_ERROR _ _ -> 1
+        EOF _ -> 0
 }

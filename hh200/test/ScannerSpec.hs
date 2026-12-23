@@ -125,7 +125,7 @@ testScanner_lrResponseOrder = testGroup "lexer and parser for response block ord
 
 testScanner_lrRequestConfigs :: TestTree
 testScanner_lrRequestConfigs = testCase "lexer and parser for request configs" $ do
-    rs <- Hh.ciRequestSpec <$> onlyItem "GET http://localhost\nAuthorization: Bearer token\n[Configs]\nretry: 3\n\n{ \"body\": \"here\" }\n"
+    rs <- Hh.ciRequestSpec <$> onlyItem "GET http://localhost\nAuthorization: Bearer token\n[Configs]\ntimeout: 3s\n\n{ \"body\": \"here\" }\n"
     case Hh.sqConfigs (Hh.rqSquares rs) of
         Just (Hh.RequestSquareConfigs (Hh.RhsDict cfgs)) ->
             assertBool "Has configs" (not (null cfgs))
@@ -348,7 +348,7 @@ testScanner_silentMisreads = testGroup "refused or kept, not quietly misread"
   , testCase "a space in a URL is refused where the rest starts" $ do
       (at, msg) <- diagnosticAt "GET http://x/items/a b\n"
       at @?= Just (1, 22)
-      assertBool msg ("%20" `isInfixOf` msg)
+      msg @?= "unexpected \"b\" after the URL"
 
   , testCase "a status after the URL on one line still parses" $
       void (parsed "GET http://x/ HTTP 200\n")

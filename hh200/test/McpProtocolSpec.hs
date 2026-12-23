@@ -38,6 +38,7 @@ import           Test.Tasty.HUnit
 import qualified Web.Scotty as S
 
 import           DashboardSpec (withScript, withTestDb)
+import           Hh200.Control (controlSocketWriter)
 import           Hh200.Cli (Args (duration, source), go, mkArgs)
 import           Hh200.McpServer (runMcp, supportedProtocolVersions)
 import           Hh200.Runner (RunRequest (..), startRun)
@@ -314,10 +315,12 @@ startCliRun script = do
     _ <- forkIO $ try (go mkArgs { source = Just script, duration = 30 }) >>= putMVar finished
     pure finished
 
--- | Wait for the run's listener to appear.
+-- | Wait for the run's listener to accept connections. The socket file alone
+-- isn't enough: it appears at bind, just before the run listens. An empty
+-- message is ignored by the run.
 awaitSocket :: FilePath -> IO ()
 awaitSocket sock = do
-    up <- eventually 5 (doesPathExist sock)
+    up <- eventually 5 (either (\(_ :: SomeException) -> False) (const True) <$> try (controlSocketWriter sock ""))
     unless up $ assertFailure ("run never bound " ++ sock)
 
 -- | Two runs in a row on one socket path: the second must still be

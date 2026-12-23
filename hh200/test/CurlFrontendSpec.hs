@@ -247,10 +247,19 @@ lowerTests = testGroup "lowering"
     , testCase "an assignment using an external name keeps the reference" $ do
         (ci, _) <- lowered "AUTH=\"Bearer $KEY\"\ncurl -H \"Authorization: $AUTH\" http://x/\n"
         assertEqual "AUTH var" (Just [BEL.R "Bearer ", BEL.L "KEY"]) (HM.lookup "AUTH" (varsOf ci))
-    , testCase "a literal {{ is refused rather than read as a template" $
-        case parseCurlSnippet "curl -d '{{x}}' http://x/\n" of
+    , testCase "a literal {{ in the body or a header is escaped, not read as a template" $ do
+        (ci, _) <- lowered "curl -H 'X-T: {{y}}' -d '{{x}}' -d \"b=$B\" http://x/\n"
+        assertEqual "body" "\\{{x}}&b={{B}}" (rqBody (ciRequestSpec ci))
+        assertEqual "header" (Just [BEL.R "{{y}}"]) (headerOf "X-T" ci)
+        out <- either (assertFailure . Text.unpack) pure (emitHhs ci)
+        assertBool (Text.unpack out) ("X-T: \\{{y}}\n" `Text.isInfixOf` out && "`\\{{x}}&b={{B}}`" `Text.isInfixOf` out)
+    , testCase "a backslash before a variable in a text body stays one backslash" $ do
+        (ci, _) <- lowered "curl -d 'C:\\'\"$DIR\" http://x/\n"
+        assertEqual "body" "C:\\\\{{DIR}}" (rqBody (ciRequestSpec ci))
+    , testCase "a literal {{ in the URL is refused rather than read as a template" $
+        case parseCurlSnippet "curl 'http://x/{{x}}'\n" of
             Left d -> assertFailure (show d)
-            Right s -> assertBool "refused" (either ("'{{'" `Text.isInfixOf`) (const False) (lowerCurl s))
+            Right s -> assertBool "refused" (either ("%7B%7B" `Text.isInfixOf`) (const False) (lowerCurl s))
     ]
 
 -- ---------------------------------------------------------------------------

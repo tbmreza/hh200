@@ -190,7 +190,7 @@ runTls opts cert src =
         script <- either (\e -> assertFailure (Text.unpack e) >> undefined) pure parsed
         mgr <- Http.newManager opts
         reporter <- newReporter
-        let ctx = CourierCtx { courierName = "t", courierCapture = Nothing
+        let ctx = CourierCtx { courierName = Just "t", courierCapture = Nothing
                              , courierFiles = defaultFilePolicy, courierManager = mgr
                              , courierReporter = reporter }
         r <- try (runScriptMWith ctx script newEnv)
@@ -377,7 +377,7 @@ runWith inputs src = do
             Right script -> do
                 mgr <- Http.newManager (riTls inputs)
                 reporter <- newReporter
-                let ctx = CourierCtx { courierName = "t", courierCapture = Nothing, courierFiles = riFiles inputs, courierManager = mgr, courierReporter = reporter }
+                let ctx = CourierCtx { courierName = Just "t", courierCapture = Nothing, courierFiles = riFiles inputs, courierManager = mgr, courierReporter = reporter }
                 classifyWith (\s -> runScriptMWith ctx s (seedEnv inputs)) script
 
 inputsAt :: FilePath -> RunInputs
@@ -510,7 +510,7 @@ runCurlWith mkInputs snip expectBody = withFixtureDir $ \dir -> do
                     script' = script { callItems = map expecting (callItems script) }
                 mgr <- Http.newManager (riTls inputs)
                 reporter <- newReporter
-                let ctx = CourierCtx { courierName = "t", courierCapture = Nothing, courierFiles = riFiles inputs, courierManager = mgr, courierReporter = reporter }
+                let ctx = CourierCtx { courierName = Just "t", courierCapture = Nothing, courierFiles = riFiles inputs, courierManager = mgr, courierReporter = reporter }
                 classifyWith (\s -> runScriptMWith ctx s (seedEnv inputs)) script'
 
 phase2Tests :: TestTree

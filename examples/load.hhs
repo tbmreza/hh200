@@ -4,10 +4,11 @@ POST http://localhost:9999/api/echo
 Cookie: session_id=abc123; user_token=xyz789
 Content-Type: application
 
-[Configs]
-output: output.pdf
-mode: load
-load: skip if possible
+# Not supported yet; [Configs] has only `timeout`.
+# [Configs]
+# output: output.pdf
+# mode: load
+# load: skip if possible
 # smart-skip-load: true
 
 { "title": "bisa", "content": "isi pdfnya." }

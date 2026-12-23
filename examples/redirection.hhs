@@ -1,6 +1,4 @@
 GET https://fbi.com:9999/ly
-[Configs]
-location: true
 HTTP 200
 [Asserts]
 >url == "http://localhost:9999/redirected"

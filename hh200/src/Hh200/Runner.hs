@@ -16,6 +16,7 @@ module Hh200.Runner
   , ForegroundRun (..)
   , runForeground
   , fetchBody
+  , runOnce
   , defaultRunName
   ) where
 
@@ -27,7 +28,7 @@ import           Control.Monad.IO.Class (liftIO)
 import           Control.Monad.Trans.Except (ExceptT (..), runExceptT, except, throwE)
 import           Data.Aeson (Value, object, (.=), FromJSON (..), withObject, (.:), (.:?), (.!=))
 import           Data.Int (Int64)
-import           Control.Exception (SomeException, displayException, fromException, try)
+import           Control.Exception (SomeException, displayException, try)
 import           Data.Maybe (fromMaybe, isJust, isNothing)
 import           Data.Text (Text)
 import qualified Data.Text as Text
@@ -40,8 +41,8 @@ import           System.Timeout (timeout)
 
 import           Hh200.Control (ControlSignal (..), controlSocketPath, parseControlSignal, startControlListener)
 import           Hh200.Database (initDb, closeDb, insertRun, finishRun, getLatestRunningRun, RunRow (..), RREndTime (..), insertCapturedRequest, CapturedRequest (..))
-import           Hh200.Execution (AssertionFailure, CaptureCtx (..), CourierCtx (..), newReporter, runScriptFinalEnv)
-import           Hh200.Inputs (ScriptInputError, seedEnv)
+import           Hh200.Execution (CaptureCtx (..), CourierCtx (..), newReporterWith, plainException, runScriptFinalEnv, wasReported)
+import           Hh200.Inputs (seedEnv)
 import qualified BEL
 import qualified Data.ByteString.Lazy as BL
 import qualified Network.HTTP.Client as HC
@@ -231,6 +232,7 @@ dashboardRunInputs path = do
         { riVars = externalVars environment []
         , riFiles = FilePolicy { fpBaseDir = takeDirectory path, fpRoot = Just root }
         , riTls = Http.defaultTlsOptions
+        , riVerbose = False
         }
 
 launchWorkers :: Connection -> Int64 -> RunInputs -> Script -> FilePath -> Int -> Int -> Int -> IO ()
@@ -252,7 +254,7 @@ launchWorkers conn runId inputs script sock nvu duration rampUp = do
     drawer <- replicateM nvu newEmptyMVar
     newMgr <- Http.managerFactory (riTls inputs)
     (capCtx, flushCapture) <- startCapture conn runId
-    reporter <- newReporter
+    reporter <- newReporterWith (riVerbose inputs)
     forM_ (zip [0 ..] drawer) $ \(workerId, hole) -> do
         _ <- forkIO $ do
             when (workerId > 0) $ threadDelay (staggerMicros rampUp nvu workerId)
@@ -341,7 +343,7 @@ runForeground onStart fr = do
     let stop = atomically (writeTVar cue Stopped)
     drawer <- replicateM (frNvu fr) newEmptyMVar
     newMgr <- Http.managerFactory (riTls (frInputs fr))
-    reporter <- newReporter
+    reporter <- newReporterWith (riVerbose (frInputs fr))
     forM_ (zip [0 ..] drawer) $ \(workerId, hole) ->
         forkIO $ courier reporter (fmap (\(_, capCtx, _) -> capCtx workerId) recording)
                          newMgr (frInputs fr) (frScript fr) (cue, frDuration fr) hole
@@ -385,24 +387,61 @@ runForeground onStart fr = do
     closeDb conn
     pure failed
 
+-- | 'runOnce', recording nothing: no @runs@ row, no captured requests, and
+-- the database isn't opened.
+fetchBody :: RunInputs -> Script -> IO (Maybe BL.ByteString)
+fetchBody = runOnce Nothing
+
 -- | Run a script once, as one virtual user, and return the last response's
--- body: what @hh200 -o PATH@ writes. Nothing is recorded: no @runs@ row, no
--- captured requests, no control socket. The body is read whole before this
--- returns, so a connection that drops early is a failure, never a partial
--- body.
+-- body: what @hh200 --call@ prints and @hh200 -o PATH@ writes. The body is
+-- read whole before this returns, so a connection that drops early is a
+-- failure, never a partial body. There is no control socket: one pass over a
+-- script has nothing to pause.
+--
+-- With a name and script path, the run is recorded under them. A database that
+-- can't take it only costs the recording.
 --
 -- 'Nothing' when the script has no requests, or a request failed (no
 -- response, a failed check, bad input); the reason is already on stderr.
-fetchBody :: RunInputs -> Script -> IO (Maybe BL.ByteString)
-fetchBody inputs script
-    | null (callItems script) = do
-        hPutStrLn stderr "error: the script sends no requests, so there is no body to write"
-        pure Nothing
-    | otherwise = do
+runOnce :: Maybe (Text, Text) -> RunInputs -> Script -> IO (Maybe BL.ByteString)
+runOnce _ _ script | null (callItems script) = do
+    hPutStrLn stderr "error: the script sends no requests, so there is no body to write"
+    pure Nothing
+runOnce record inputs script = case record of
+    Nothing -> once Nothing
+    Just (name, path) -> do
+        conn <- initDb
+        inserted <- insertRun conn RunRow
+            { runId = 0
+            , runName = name
+            , runScriptPath = path
+            , runStartedAt = 0
+            , runEndedAt = ETStillRunning
+            , runStatus = "running"
+            , runConcurrency = 1
+            , runRateLimit = 0.0
+            , runControlSocket = ""
+            }
+        body <- case inserted of
+            Left err -> do
+                hPutStrLn stderr ("warning: this run will not be recorded: " ++ Text.unpack err)
+                once Nothing
+            Right rid -> do
+                (capCtx, flushCapture) <- startCapture conn rid
+                body <- once (Just (capCtx 0))
+                flushCapture
+                finished <- finishRun conn rid (maybe "failed" (const "completed") body)
+                either (\e -> hPutStrLn stderr ("warning: could not record the run's end: " ++ Text.unpack e))
+                       pure finished
+                pure body
+        closeDb conn
+        pure body
+  where
+    once capCtx = do
         r <- try $ do
             mgr <- Http.newManager (riTls inputs)
-            reporter <- newReporter
-            let ctx = CourierCtx { courierName = "hh200a", courierCapture = Nothing
+            reporter <- newReporterWith (riVerbose inputs)
+            let ctx = CourierCtx { courierName = Nothing, courierCapture = capCtx
                                  , courierFiles = riFiles inputs, courierManager = mgr
                                  , courierReporter = reporter }
             final <- runScriptFinalEnv ctx script (seedEnv inputs)
@@ -410,16 +449,9 @@ fetchBody inputs script
         case r of
             Right body -> pure (Just body)
             Left (e :: SomeException) -> do
-                -- Failed checks and request errors were reported where they
-                -- happened; anything else (a bad --cacert, ...) is told here.
-                when (not (reported e)) $
-                    hPutStrLn stderr ("error: " ++ displayException e)
+                when (not (wasReported e)) $
+                    hPutStrLn stderr ("error: " ++ Text.unpack (plainException e))
                 pure Nothing
-  where
-    reported e = or
-        [ isJust (fromException e :: Maybe AssertionFailure)
-        , isJust (fromException e :: Maybe Http.HttpException)
-        , isJust (fromException e :: Maybe ScriptInputError) ]
 
 -- | How long a stopped foreground run waits for in-flight iterations.
 stopGraceMicros :: Int

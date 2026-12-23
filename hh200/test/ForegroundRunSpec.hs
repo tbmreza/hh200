@@ -3,7 +3,7 @@
 -- | A CLI run ('runForeground', what @hh200 script.hhs@ does) is recorded like
 -- a dashboard run: its @runs@ row gets a final status and @ended_at@, and its
 -- requests are captured. Read back from SQLite.
-module ForegroundRunSpec (spec) where
+module ForegroundRunSpec (spec, withStderrCaptured) where
 
 import           Control.Concurrent (forkIO, threadDelay)
 import           Control.Exception (bracket, finally)

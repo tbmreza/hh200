@@ -7,7 +7,9 @@ import qualified ScannerSpec
 import qualified ExecutionSpec
 import qualified DashboardSpec
 import qualified DatabaseSpec
+import qualified DiagnoseSpec
 import qualified ForegroundRunSpec
+import qualified EventStreamSpec
 import qualified FetchBodySpec
 import qualified TokenBucketWorkerPoolSpec
 import qualified McpProtocolSpec
@@ -32,7 +34,9 @@ main = defaultMain $ localOption (NumThreads 1) $ testGroup "Hh200 Tests"
   , ExecutionSpec.spec
   , DashboardSpec.spec
   , DatabaseSpec.spec
+  , DiagnoseSpec.spec
   , ForegroundRunSpec.spec
+  , EventStreamSpec.spec
   , FetchBodySpec.spec
   , TokenBucketWorkerPoolSpec.spec
   , McpResourceSpec.spec

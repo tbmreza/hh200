@@ -23,10 +23,10 @@ import           Control.Concurrent (MVar, putMVar, threadDelay)
 import           Control.Concurrent.Async (async, cancel, Async)
 import           Control.Concurrent.STM (TVar, STM, atomically, newTVar, readTVar, writeTVar, check, modifyTVar', retry)
 import           Control.Exception (bracket, try, SomeException)
-import           Control.Monad (forever)
+import           Control.Monad (forever, unless)
 
 import           Hh200.Types
-import           Hh200.Execution (runScriptMWith, CourierCtx(..), CaptureCtx, Reporter)
+import           Hh200.Execution (runScriptMWith, plainException, wasReported, CourierCtx(..), CaptureCtx, Reporter (..))
 import           Hh200.Inputs (RunInputs (..), seedEnv)
 import qualified Hh200.Http as Http
 
@@ -41,9 +41,12 @@ data RunState = Running | Paused | Stopped
 courier :: Reporter -> Maybe CaptureCtx -> IO Http.Manager -> RunInputs -> Script -> (TVar RunState, Int) -> MVar Bool -> IO ()
 courier    reporter    mCapture          newMgr             inputs       script    (cue, dur)              done = do
     r <- try (newMgr >>= loop) :: IO (Either SomeException ())
-    putMVar done $ case r of
-        Left _  -> True
-        Right _ -> False
+    failed <- case r of
+        Left e -> do
+            unless (wasReported e) $ reportError reporter ("error: " <> plainException e)
+            pure True
+        Right _ -> pure False
+    putMVar done failed
     where
 
     loop mgr = do
@@ -58,7 +61,7 @@ courier    reporter    mCapture          newMgr             inputs       script 
                         _ -> pure ()
                 loop mgr
             Running -> do
-                let courierCtx = CourierCtx { courierName = "hh200a", courierCapture = mCapture, courierFiles = riFiles inputs, courierManager = mgr, courierReporter = reporter }  -- ??: freshCourierName
+                let courierCtx = CourierCtx { courierName = Just "hh200a", courierCapture = mCapture, courierFiles = riFiles inputs, courierManager = mgr, courierReporter = reporter }  -- ??: freshCourierName
                 -- Each iteration starts from the external variables only.
                 (runScriptMWith courierCtx) script (seedEnv inputs)
                 threadDelay 4000

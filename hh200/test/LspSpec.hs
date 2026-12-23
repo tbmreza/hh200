@@ -116,9 +116,9 @@ completionCase (input, pos, yes, no) = testCase label $ do
 testLSP_context :: TestTree
 testLSP_context = testGroup "LSP context awareness"
     [ testCase "Inside Configs" $ do
-        let input = "[Configs]\nuse"
+        let input = "[Configs]\ntime"
         let suggs = completeS input (length input)
-        assertBool "Suggests use-tls" ("use-tls" `elem` suggs)
+        assertBool "Suggests timeout" ("timeout" `elem` suggs)
         assertBool "Does NOT suggest GET" ("GET" `notElem` suggs)
 
     , testCase "Top Level" $ do
@@ -126,12 +126,12 @@ testLSP_context = testGroup "LSP context awareness"
         let suggs = completeS input (length input)
         assertBool "Suggests GET" ("GET" `elem` suggs)
         assertBool "Suggests Configs" ("Configs" `elem` suggs)
-        assertBool "Does NOT suggest use-tls" ("use-tls" `notElem` suggs)
+        assertBool "Does NOT suggest timeout" ("timeout" `notElem` suggs)
 
     , testCase "Switch Context" $ do
-        let input = "[Configs]\nuse-tls: true\n[Captures]\n"
+        let input = "[Configs]\ntimeout: 60s\n[Captures]\n"
         let suggs = completeS input (length input)
-        assertBool "Does NOT suggest use-tls inside Captures" ("use-tls" `notElem` suggs)
+        assertBool "Does NOT suggest timeout inside Captures" ("timeout" `notElem` suggs)
         assertBool "Suggests GET" ("GET" `elem` suggs)
 
     , testCase "Suggest Captures" $ do
@@ -147,10 +147,14 @@ testLSP_hover = testGroup "LSP hover"
         let doc = hoverS input 1
         assertEqual "Hover GET" (Just "HTTP Method") doc
 
-    , testCase "Hover use-tls" $ do
-        let input = "[Configs]\nuse-tls: true"
+    , testCase "events is completed inside Configs" $ do
+        let input = "[Configs]\neve"
+        assertBool "Suggests events" ("events" `elem` completeS input (length input))
+
+    , testCase "Hover timeout" $ do
+        let input = "[Configs]\ntimeout: 60s"
         let doc = hoverS input 12
-        assertEqual "Hover use-tls" (Just "Config: Toggle TLS") doc
+        assertEqual "Hover timeout" (Just "Config: how long to wait for the whole response, such as 60s") doc
         
     , testCase "Hover unknown" $ do
         let doc = hoverS "FOO" 1
@@ -166,7 +170,7 @@ testLSP_diagnostics = testGroup "LSP diagnostics"
         let d = head diags
             SrcSpan (line, _) _ = diagSpan d
         assertEqual "Error on line 1" 1 line
-        assertBool "Message indicates parse error" ("Parse error" `isInfixOf` Text.unpack (diagMessage d))
+        assertEqual "Message" "GET needs a URL" (Text.unpack (diagMessage d))
   ]
 
 testLSP_symbols :: TestTree

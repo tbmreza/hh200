@@ -55,10 +55,11 @@ data RunInputs = RunInputs
     { riVars  :: HM.HashMap Text Aeson.Value  -- ^ external variables
     , riFiles :: FilePolicy
     , riTls   :: TlsOptions                   -- ^ how HTTPS trusts servers
+    , riVerbose :: Bool                       -- ^ show each exchange on stderr
     } deriving (Show, Eq)
 
 defaultRunInputs :: RunInputs
-defaultRunInputs = RunInputs { riVars = HM.empty, riFiles = defaultFilePolicy, riTls = defaultTlsOptions }
+defaultRunInputs = RunInputs { riVars = HM.empty, riFiles = defaultFilePolicy, riTls = defaultTlsOptions, riVerbose = False }
 
 -- | A call item can't be sent because of its inputs: an unbound @{{NAME}}@, a
 -- missing file, or a path outside the script root. Raised before any request

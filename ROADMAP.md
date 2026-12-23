@@ -52,10 +52,67 @@ recorded. What's left is the curl front end:
   whether a snippet without `-L` should stop at a redirect, and without `-f` should accept any
   status.
 - **`-o` inside a snippet:** `curl -o FILE URL` in a `--curl` snippet should set the CLI's `-o`.
-- **Readable failures:** a status mismatch prints
-  `status=Status {statusCode = 404, ...}, expect=[...]` and then the request as `GET` with blank
-  lines (`present` in `Execution.hs`), on every run, not just `-o`. Name the URL and the statuses
-  plainly.
+
+## One-off requests: hh200 where you would type curl
+
+Goal: a standing instruction to a coding agent (Claude Code, opencode) that replaces curl with
+hh200. Its purpose is to put our language and its compiler errors in front of us every day, in a
+tool we already use. The README has the instruction ("Instruction for coding agents"); it uses
+`hh200 --call -` with the script in a heredoc.
+
+There is no `hh200 curl ARGS` command and no fallback exit code: both would route around the compiler.
+A request `.hhs` can't express is a gap to report, and closing it means extending the language.
+
+### The rule for flags
+
+**What is sent, and what counts as success, is written in the script. Flags control only how hh200
+runs it and what it prints.** Test for a new flag: if it would change the bytes of a request, which
+requests are made, or whether a response passes, it belongs in the grammar.
+
+- **No flag, ever, for:** method, headers, body, query, cookies, auth, redirects, accepted statuses,
+  request timeouts, compression.
+- **New flags have a long, readable name and no short form.**
+- **Planned:** `--quiet` (errors only).
+- **Existing and fine:** `--call`, `--verbose`, `--record`, `--output`, `--version`, `--var` (an input to the script),
+  `--nvu` and `--duration` (how often it runs).
+- **Also fine:** `--insecure` and `--cacert` say whom this machine trusts, not what is sent.
+  `--insecure` lost its short form, `-k`, which was curl's spelling.
+
+`--curl` reads curl's flags as a foreign source format, for moving a snippet to `.hhs` with
+`--emit-hhs`. The standing instruction doesn't use it, and it gets no new flags for this goal.
+
+### Compiler errors
+
+Landed (`src/Hh200/Diagnose.hs`, `DiagnoseSpec`): the CLI, MCP `validate_script`, the language server
+and the dashboard's run plan word a failure the same way, with a hint for common mistakes, and the
+CLI exits with 2 when a script doesn't compile. When daily use turns up a message that didn't help,
+add the script to `DiagnoseSpec` with the message it should have had.
+
+### Running a one-off
+
+Landed (`runOnce` in `Runner.hs`, `Report.hs`, `FetchBodySpec`, `e2e.test`): `--call -` reads stdin;
+`--call` prints the last body only if every check passed, sends only the script's headers, and
+records nothing without `--record`; a failed check says what came back. `http-client` still adds
+`Accept-Encoding: gzip`. Without an `HTTP` line, 200 is the only status that passes, by choice.
+
+### Gaps in the language
+
+What an everyday curl command needs and `.hhs` can't say yet:
+
+| Need | curl | `.hhs` today | Proposal |
+|---|---|---|---|
+| Accept any status | the default | `HTTP *` is a lexical error | `HTTP *` |
+| Basic auth | `-u me:pw` | encode it by hand | `[BasicAuth]` `me: pw`, as in hurl |
+
+Headers (repeated too), JSON and text bodies, `[Query]`, `[Form]`, `[MultipartFormData]`,
+`[Cookies]` and a body read from a file (`[Vars]` with `file,PATH`) are already covered. So is a
+redirect itself: a script that expects one (`HTTP 302`) doesn't follow it. Response headers are
+output, so `--verbose` shows them. `[Configs]` `timeout: 60s` gives up on (or waits longer for) a
+response, and `\{{` is a literal `{{`. `events: 3` reads that many server-sent events from a stream
+that may never end. What's left for curl is watching a stream live: `--call` prints a body only once
+it is whole and checked. Asserts can't look inside events yet.
+
+Next is `HTTP *`, then whatever daily use turns up first. `--quiet` doesn't exist yet either.
 
 ## Asserting that a response contains a captured value
 

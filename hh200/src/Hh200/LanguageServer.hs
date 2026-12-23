@@ -75,7 +75,8 @@ toDiagnostic d =
     let SrcSpan (sl, sc) (el, ec) = Hh.diagSpan d
         range = Range (Position (fromIntegral (sl - 1)) (fromIntegral (sc - 1)))
                       (Position (fromIntegral (el - 1)) (fromIntegral (ec - 1)))
-    in Diagnostic range (Just DiagnosticSeverity_Error) Nothing Nothing (Just "hh200") (Hh.diagMessage d) Nothing Nothing Nothing
+        message = Text.intercalate "\nhint: " (filter (not . Text.null) [Hh.diagMessage d, Hh.diagHint d])
+    in Diagnostic range (Just DiagnosticSeverity_Error) Nothing Nothing (Just "hh200") message Nothing Nothing Nothing
 
 validateAndPublish :: Uri -> LspM Config ()
 validateAndPublish uri = do

@@ -36,29 +36,25 @@ module Hh200.Types
     , expectUpper, expectUrl
     , showVerb
     , noNews
-    , present
-    , showHeaders
     , isSensitiveHeader, redactedValue
-    , showPart
-    , showResponse
     , Dat (..)
     , newEnv
     , LexedUrl (..)
     , ResponseSquare (..), rpSquaresNothing
     , RequestSquare (..), RequestSquares (..), rqSquaresNothing, setRequestSquare
+    , configTimeout, configEvents, parseDuration, parseCount
     , mkScript, mkCallItem
     ) where
 
 import qualified Data.ByteString.Lazy.Char8 as L8
-import           Data.Function (on)
 import qualified Data.HashMap.Strict as HM
-import           Data.List (sortBy)
+import           Text.Read (readMaybe)
 import qualified Data.List.NonEmpty as Ls (NonEmpty(..))
 import           Data.Text (Text)
 import qualified Data.Text as Text
 import qualified Data.Text.Encoding as TE
 
-import           Network.HTTP.Types.Status (Status (statusCode))
+import           Network.HTTP.Types.Status (Status)
 
 import qualified BEL
 
@@ -249,6 +245,39 @@ data RequestSquares = RequestSquares
   , sqVars      :: Maybe RequestSquare
   } deriving (Show)
 
+-- | @[Configs]@ @timeout@, in microseconds.
+configTimeout :: RequestSquares -> Maybe Int
+configTimeout sqs = configSetting "timeout" sqs >>= parseDuration
+
+-- | @[Configs]@ @events@: how many server-sent events to read.
+configEvents :: RequestSquares -> Maybe Int
+configEvents sqs = configSetting "events" sqs >>= parseCount
+
+-- | The last value given for a setting.
+configSetting :: Text -> RequestSquares -> Maybe Text
+configSetting name sqs = case sqConfigs sqs of
+    Just (RequestSquareConfigs (RhsDict d)) -> case reverse [ v | (k, [BEL.R v]) <- d, k == name ] of
+        v : _ -> Just v
+        [] -> Nothing
+    _ -> Nothing
+
+-- | A whole number from 1 to a million.
+parseCount :: Text -> Maybe Int
+parseCount t
+    | not (Text.null t), Text.all (`elem` ['0' .. '9']) t
+    , Just n <- readMaybe (Text.unpack t) :: Maybe Integer, n >= 1, n <= 1000000 = Just (fromInteger n)
+    | otherwise = Nothing
+
+-- | @500ms@, @60s@ or @2m@ in microseconds; more than nothing, and at most a
+-- day.
+parseDuration :: Text -> Maybe Int
+parseDuration t = do
+    let (digits, unit) = Text.span (`elem` ['0' .. '9']) t
+    perUnit <- lookup unit [("ms", 1000), ("s", 1000000), ("m", 60000000)]
+    n <- readMaybe (Text.unpack digits) :: Maybe Integer
+    let micros = n * perUnit
+    if micros > 0 && micros <= 86400 * 1000000 then Just (fromInteger micros) else Nothing
+
 rqSquaresNothing :: RequestSquares
 rqSquaresNothing = RequestSquares Nothing Nothing Nothing Nothing Nothing Nothing
 
@@ -336,21 +365,6 @@ noNews :: Lead -> Bool
 noNews (Lead { leadKind = Non }) = True
 noNews _ = False
 
--- Pretty-print, with credential-bearing request headers redacted.
-present :: CallItem -> Text
-present cg =
-    let rs = ciRequestSpec cg
-    -- in rqMethod rs <> " " <> lexedUrl rs  -- ??
-    in rqMethod rs <> " "
-       <> (showHeaders $ redactRhsDict $ rqHeaders rs)
-       <> "\n" <> (rqBody rs)
-       <> (showResponse $ ciResponseSpec cg) <> "\n"
-
-showHeaders :: RhsDict -> Text
-showHeaders (RhsDict hs) = Text.concat $ map fmt $ sortBy (compare `on` fst) hs
-    where
-    fmt (k, v) = Text.cons '\n' k <> ": " <> Text.unwords (map showPart v)
-
 -- | Header names whose values carry credentials and must not be printed or
 -- persisted. Matched case-insensitively.
 isSensitiveHeader :: Text -> Bool
@@ -363,22 +377,6 @@ isSensitiveHeader name =
 -- | What a sensitive header's value is replaced with.
 redactedValue :: Text
 redactedValue = "[REDACTED]"
-
-redactRhsDict :: RhsDict -> RhsDict
-redactRhsDict (RhsDict hs) = RhsDict (map redact hs)
-  where
-    redact (k, v)
-        | isSensitiveHeader k = (k, [BEL.R redactedValue])
-        | otherwise           = (k, v)
-
-showPart :: BEL.Part -> Text
-showPart (BEL.R t) = t
-showPart (BEL.L t) = t
-
-showResponse :: Maybe ResponseSpec -> Text
-showResponse Nothing = ""
-showResponse (Just rs) = "\nHTTP " <> (Text.unwords $ map (Text.pack . show . statusCode) (rpStatuses rs))
-    <> (showHeaders $ rpResponseHeaders rs)
 
 data Dat = Dat [(Text, Text, Text)]
     deriving (Show)

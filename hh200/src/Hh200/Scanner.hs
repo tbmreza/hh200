@@ -9,6 +9,7 @@ module Hh200.Scanner
     ( module Hh200.Scanner
     , module L  -- ??: if test modules can import this directly, rm this re-exports
     , module P
+    , renderDiagnostic
     ) where
 
 import           System.Directory (doesFileExist)
@@ -19,18 +20,20 @@ import           Control.Monad.Trans.Except (runExceptT)
 import           Control.Exception (try, IOException)
 
 import qualified Data.ByteString.Lazy.Char8 as L8
+import           Data.Bifunctor (first)
 import           Data.Char (toLower)
-import           Data.List (isInfixOf, isPrefixOf)
+import           Data.List (isPrefixOf)
 import           Data.Text (Text)
 import qualified Data.Text as Text
 import qualified Data.Text.Encoding as TE
-import           Data.Maybe (listToMaybe)
+import           Data.Maybe (isJust, listToMaybe)
 import           Data.Text.Encoding.Error (lenientDecode)
 
-import Hh200.Types (Script(..), HostInfo(..), Snippet(..), defaultHostInfo, SrcPos, SrcSpan(..), DocIndex(..), DiagCode(..), Diagnostic(..))
+import Hh200.Types (Script(..), HostInfo(..), Snippet(..), defaultHostInfo, SrcPos, SrcSpan(..), DocIndex(..), Diagnostic(..), parseCount, parseDuration, trimQuotes)
 import           L ( Alex, AlexPosn (..), AlexUserState (..), LexError (..), Token (..)
-                  , alexGetUserState, alexMonadScan, alexScanTokens, alexSetUserState, lexErrorMsg, runAlex )
-import           P (parse)
+                  , alexGetUserState, alexMonadScan, alexScanTokens, alexSetUserState, getPos, lexErrorMsg, runAlex, tokenSpan )
+import           P (ParseFailure (..), parse, stripRhs)
+import           Hh200.Diagnose (diagnoseLexError, diagnoseParseFailure, renderDiagnostic)
 
 
 gatherHostInfo :: IO HostInfo
@@ -57,12 +60,14 @@ trim = f . f where
     f = reverse . dropWhile (== ' ') . dropWhile (== '\n')
 
 
+-- | Read a script. 'Left' is the error as shown to the user, with its position
+-- and source line.
 class Analyze a where
     analyze :: a -> IO (Either Text Script)
 
 instance Analyze Snippet where
     analyze :: Snippet -> IO (Either Text Script)
-    analyze (Snippet s) = analyzeSource (Text.unpack (TE.decodeUtf8With lenientDecode (L8.toStrict s)))
+    analyze (Snippet s) = analyzeSource "<script>" (TE.decodeUtf8With lenientDecode (L8.toStrict s))
 
 instance Analyze FilePath where
     analyze :: FilePath -> IO (Either Text Script)
@@ -73,13 +78,11 @@ instance Analyze FilePath where
             True  -> readScript path
 
 readScript :: FilePath -> IO (Either Text Script)
-readScript path = readFile path >>= analyzeSource
+readScript path = readFile path >>= analyzeSource (Text.pack path) . Text.pack
 
--- | Lex and parse script source. The lexer works on String.
-analyzeSource :: String -> IO (Either Text Script)
-analyzeSource src = case scanSafe src of
-    Left e -> pure (Left (Text.pack (lexErrorMsg e)))
-    Right tokens -> fmap (either (Left . Text.pack . fst) Right) (parseTokens tokens)
+-- | Lex and parse script source; the name goes in front of an error.
+analyzeSource :: Text -> Text -> IO (Either Text Script)
+analyzeSource name src = first (Text.intercalate "\n" . map (renderDiagnostic name src)) <$> parseWithDiagnostics src
 
 scanSafe :: String -> Either LexError [Token]
 scanSafe = alexScanTokens
@@ -108,7 +111,7 @@ completeString input pos =
         isBlockHeader _ = False
 
         candidates = case lastBlock of
-            Just (KW_CONFIGS _) -> [ "use-tls" ]
+            Just (KW_CONFIGS _) -> [ "timeout", "events" ]
             _ -> [ "GET", "POST", "PUT", "DELETE", "PATCH", "OPTIONS", "HEAD", "TRACE", "CONNECT"
                  , "HTTP"
                  , "Configs", "Captures", "Asserts", "Vars"
@@ -132,83 +135,6 @@ extractCaptures (KW_CAPTURES _ : rest) = collectIds rest
 
 extractCaptures (_:rest) = extractCaptures rest
 
-getPos :: Token -> AlexPosn
-getPos t = case t of
-    LN p -> p
-    DIGITS p _ -> p
-    IDENTIFIER p _ -> p
-    SEP p -> p
-    METHOD p _ -> p
-    VERSION p _ -> p
-    BRACE_OPN p -> p
-    BRACE_CLS p -> p
-    PAREN_OPN p -> p
-    PAREN_CLS p -> p
-    LIST_OPN p -> p
-    LIST_CLS p -> p
-    COLON p -> p
-    QUOTE p -> p
-    KW_THEN p -> p
-    KW_HTTP p -> p
-    KW_CONFIGS p -> p
-    KW_QUERY p -> p
-    KW_FORM p -> p
-    KW_COOKIES p -> p
-    KW_VARS p -> p
-    KW_MULTIPART p -> p
-    KW_CAPTURES p -> p
-    KW_ASSERTS p -> p
-    URL p _ -> p
-    QUOTED p _ -> p
-    BRACED p _ -> p
-    BRACE_ENCLOSED p _ -> p
-    TEXT_BLOCK p _ _ -> p
-    RHS p _ -> p
-    JSONPATH p _ -> p
-    LINE p _ -> p
-    LEX_ERROR p _ -> p
-    EOF p -> p
-
-tokenSpan :: Token -> (Int, Int)
-tokenSpan t = (offset, len)
-    where
-    (AlexPn offset _ _) = getPos t
-    len = case t of
-        LN _ -> 1
-        DIGITS _ s -> length s
-        IDENTIFIER _ s -> length s
-        SEP _ -> 1
-        METHOD _ s -> length s
-        VERSION _ s -> length s
-        BRACE_OPN _ -> 1
-        BRACE_CLS _ -> 1
-        PAREN_OPN _ -> 1
-        PAREN_CLS _ -> 1
-        LIST_OPN _ -> 1
-        LIST_CLS _ -> 1
-        COLON _ -> 1
-        QUOTE _ -> 1
-        KW_THEN _ -> 4
-        KW_HTTP _ -> 4
-        KW_CONFIGS _ -> 7 -- Configs
-        KW_QUERY _ -> 5 -- Query
-        KW_FORM _ -> 4 -- Form (also FormParams)
-        KW_COOKIES _ -> 7 -- Cookies
-        KW_VARS _ -> 4 -- Vars
-        KW_MULTIPART _ -> 18 -- MultipartFormData
-        KW_CAPTURES _ -> 8 -- Captures
-        KW_ASSERTS _ -> 7 -- Asserts
-        URL _ s -> length s
-        QUOTED _ s -> length s -- includes quotes
-        BRACED _ s -> length s -- includes braces
-        BRACE_ENCLOSED _ s -> length s
-        TEXT_BLOCK _ n _ -> n -- fences included
-        RHS _ s -> length s -- includes colon
-        JSONPATH _ s -> length s
-        LINE _ s -> length s -- includes >
-        LEX_ERROR _ _ -> 1
-        EOF _ -> 0
-
 hover :: Text -> Int -> Maybe Text
 hover input pos =
     case scanSafe (Text.unpack input) of
@@ -223,77 +149,92 @@ hover input pos =
     docFor t = case t of
         METHOD _ _ -> Just "HTTP Method"
         KW_CONFIGS _ -> Just "Configuration block"
-        IDENTIFIER _ "use-tls" -> Just "Config: Toggle TLS"
+        IDENTIFIER _ "timeout" -> Just "Config: how long to wait for the whole response, such as 60s"
+        IDENTIFIER _ "events" -> Just "Config: how many server-sent events to read before the checks run"
         _ -> Nothing
 
--- | Parse a token list into a 'Script' (with its semantic index), returning
--- the raw @(message, tokens)@ on failure. Shared core of 'analyze',
--- 'readScript', and 'parseWithDiagnostics'.
-parseTokens :: [Token] -> IO (Either (String, [Token]) Script)
-parseTokens tokens | Just e <- textAfterUrl tokens = pure (Left e)
+-- | Parse a token list into a 'Script' (with its semantic index).
+parseTokens :: [Token] -> IO (Either ParseFailure Script)
+parseTokens tokens | Just e <- strayAfterUrlOrStatus tokens = pure (Left e)
 parseTokens tokens = do
     res <- runExceptT (parse tokens)
     pure $ case res of
         Left e -> Left e
-        Right s -> Right (s { index = buildIndex tokens })
+        Right s -> case configProblem tokens of
+            Just e -> Left e
+            Nothing -> Right (s { index = buildIndex tokens })
 
--- | The grammar lets headers start on the URL's line, so a URL with a space,
--- @GET http://x/a b@, would read as @http://x/a@ and an empty header @b@.
-textAfterUrl :: [Token] -> Maybe (String, [Token])
-textAfterUrl (URL _ _ : t@(IDENTIFIER (AlexPn _ l c) s) : _) = Just
-    ( "line " ++ show l ++ ", column " ++ show c ++ ": unexpected \"" ++ s
-      ++ "\" after the URL; write a space in a URL as %20, and headers on their own lines"
-    , [t] )
-textAfterUrl (_ : ts) = textAfterUrl ts
-textAfterUrl [] = Nothing
+-- | The first @[Configs]@ entry that isn't a setting, or whose value isn't
+-- one. The parser drops the positions this needs.
+configProblem :: [Token] -> Maybe ParseFailure
+configProblem (KW_CONFIGS _ : LIST_CLS _ : rest) = entries rest
+  where
+    entries ts = case ts of
+        LN _ : more -> entries more
+        name@(IDENTIFIER _ s) : more | Just (valid, problem, hint) <- lookup s settings -> case more of
+            value : more' | Just v <- valueOf value ->
+                if valid (Text.pack v) then entries more' else Just (Refused (valueStart value v) problem hint)
+            _ -> Just (Refused name (Text.pack s <> " needs a value") hint)
+        name@(IDENTIFIER _ s) : _ -> Just $ Refused name ("unknown setting \"" <> Text.pack s <> "\"") $
+            if map toLower s `elem` ["location", "follow", "follow-redirects", "followlocation"]
+                then "redirects are followed, unless the script expects one, as in HTTP 302"
+                else "[Configs] takes 'timeout: 60s' and 'events: 3'"
+        _ -> configProblem ts
+    settings =
+        [ ("timeout", (isJust . parseDuration, "not a duration", "write timeout: 500ms, 60s or 2m, up to a day"))
+        , ("events", (isJust . parseCount, "not a number of events", "write a whole number from 1 to 1000000, as in events: 3")) ]
+
+    valueOf t = case t of
+        RHS _ s -> Just (trimQuotes (stripRhs s))
+        QUOTED _ s -> Just (trimQuotes s)
+        _ -> Nothing
+    -- The value itself, past the colon that starts its token.
+    valueStart t v = case t of
+        RHS (AlexPn o l c) s | not (null v) ->
+            let k = length (takeWhile (`elem` (": " :: String)) s)
+            in IDENTIFIER (AlexPn (o + k) l (c + k)) (drop k s)
+        _ -> t
+configProblem (_ : ts) = configProblem ts
+configProblem [] = Nothing
+
+-- | The grammar lets headers start on the URL's or the status's line, so
+-- @GET http://x/a b@ would read as @http://x/a@ and an empty header @b@, and
+-- @HTTP 200 OK@ would expect an empty header @OK@.
+strayAfterUrlOrStatus :: [Token] -> Maybe ParseFailure
+strayAfterUrlOrStatus (URL _ _ : t@(IDENTIFIER _ s) : _) = Just $
+    Refused t ("unexpected \"" <> Text.pack s <> "\" after the URL")
+        "write a space in a URL as %20, and headers on their own lines"
+strayAfterUrlOrStatus (DIGITS _ _ : t@(IDENTIFIER _ s) : rest) | endsLine rest = Just $
+    Refused t ("unexpected \"" <> Text.pack s <> "\" after the status code")
+        "write only the code, as in HTTP 200; expected headers go on their own lines"
+  where
+    endsLine ts = case ts of
+        (RHS _ _ : _) -> False
+        _ -> True
+strayAfterUrlOrStatus (_ : ts) = strayAfterUrlOrStatus ts
+strayAfterUrlOrStatus [] = Nothing
 
 -- | Lex and parse, returning structured diagnostics (first failure) or the
 -- parsed 'Script'. This is the single entry point for diagnostics consumers.
 parseWithDiagnostics :: Text -> IO (Either [Diagnostic] Script)
-parseWithDiagnostics input =
-    case scanSafe (Text.unpack input) of
-        Left lexErr -> pure (Left [lexicalDiagnostic lexErr])
-        Right tokens -> do
-            r <- parseTokens tokens
-            pure $ case r of
-                Left (err, errTokens) -> Left [parseDiagnostic err errTokens]
-                Right s -> Right s
+parseWithDiagnostics input = case scanSafe src of
+    Right tokens -> first (pure . diagnoseParseFailure input tokens) <$> parseTokens tokens
+    Left lexErr@(LexError (AlexPn offset _ _) _) -> do
+        -- The lexer reads the whole script first, so its error can hide a
+        -- mistake further up. Parse what comes before it.
+        let before = either (const []) id (scanSafe (take offset src))
+        r <- parseTokens before
+        pure $ Left $ case r of
+            Left failure | failure /= SyntaxError [] -> [diagnoseParseFailure input before failure]
+            _ -> [diagnoseLexError input before lexErr]
+  where
+    src = Text.unpack input
 
 -- | Lex and parse, returning diagnostics only (empty when the script is valid).
 diagnostics :: Text -> IO [Diagnostic]
 diagnostics input = do
     r <- parseWithDiagnostics input
     pure (either id (const []) r)
-
-lexicalDiagnostic :: LexError -> Diagnostic
-lexicalDiagnostic (LexError p msg) =
-    let (l, c) = posToLineCol p
-    in Diagnostic (SrcSpan (l, c) (l, c + 1)) LexicalError (Text.pack msg) (lexicalHint msg)
-
-parseDiagnostic :: String -> [Token] -> Diagnostic
-parseDiagnostic err tokens =
-    let (l, c) = case tokens of
-            (t : _) -> posToLineCol (getPos t)
-            [] -> (1, 1)
-    in Diagnostic (SrcSpan (l, c) (l, c + 1)) ParseError (Text.pack (firstLine err)) parseHint
-
-posToLineCol :: AlexPosn -> (Int, Int)
-posToLineCol (AlexPn _ l c) = (l, c)
-
-lexicalHint :: String -> Text
-lexicalHint msg
-    | "unbalanced braces" `isInfixOf` msg =
-        "Ensure every '{' has a matching '}'."
-    | "escaped EOF" `isInfixOf` msg =
-        "Close the unterminated string with a double quote."
-    | otherwise =
-        "Unexpected character; check the token at this position."
-
-firstLine :: String -> String
-firstLine = takeWhile (/= '\n')
-
-parseHint :: Text
-parseHint = "Check the syntax against the hh200 grammar."
 
 documentSymbols :: Text -> [(Text, (Int, Int))]
 documentSymbols input =
@@ -383,6 +324,8 @@ interpolations :: SrcPos -> String -> [(Text, SrcSpan)]
 interpolations (line, col) = go 0
   where
     go _ [] = []
+    go i ('\\':'\\':rest) = go (i + 2) rest
+    go i ('\\':'{':'{':rest) = go (i + 3) rest
     go i ('{':'{':rest) =
         let (name, afterName) = span (/= '}') rest
         in case afterName of

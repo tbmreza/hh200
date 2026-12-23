@@ -37,12 +37,13 @@ module Hh200.Curl
 
 import           Control.Monad (foldM, forM, unless, when)
 import           Data.Char (isAlpha, isAlphaNum, isSpace)
-import           Data.List (isInfixOf, isPrefixOf, sortOn)
+import           Data.List (intercalate, isInfixOf, isPrefixOf, sortOn)
 import           Data.Maybe (fromMaybe, isJust, listToMaybe)
 import           Data.Text (Text)
 import qualified Data.Text as Text
 
 import qualified BEL
+import           Hh200.Template (Syntax (..), toSource)
 import           Hh200.Types
 
 -- ---------------------------------------------------------------------------
@@ -613,7 +614,6 @@ lowerCurlString (CurlSnippet assigns req) = do
     vars <- lowerAssignments assigns
     urlText <- templ "the URL" (crUrl req)
     headers <- forM (crHeaders req) $ \(n, v) -> do
-        _ <- templ ("header " ++ n) v
         Right (n, map toPart v)
     body <- lowerBody (crData req)
     let has n = any ((== lowerS n) . lowerS . fst) headers
@@ -647,20 +647,25 @@ lowerCurlString (CurlSnippet assigns req) = do
     toPart (Lit t) = BEL.R (Text.pack t)
     toPart (Ref n) = BEL.L (Text.pack n)
 
-    -- Text with $REFS as {{REFS}}; a literal "{{" would be read as a template.
+    -- A URL with $REFS as {{REFS}}. It has no escape for a literal "{{".
     templ what ps = do
         when (any (\x -> case x of Lit t -> "{{" `isInfixOf` t; _ -> False) ps) $
-            Left (what ++ " contains '{{', which hh200 would read as a template")
+            Left (what ++ " contains '{{', which hh200 would read as a template; write %7B%7B")
         Right (concatMap (\x -> case x of Lit t -> t; Ref n -> "{{" ++ n ++ "}}") ps)
 
+    -- The body as .hhs text, which is how it is stored and rendered. It is
+    -- read as JSON if it starts like JSON (see 'Hh200.Template').
     lowerBody ds = do
-        parts <- forM ds $ \d -> case d of
-            DataPieces ps -> templ "the body" ps
-            DataStdin ps -> templ "the heredoc body" ps
-        Right (joinWith "&" parts)
-
-    joinWith _ [] = ""
-    joinWith sep (x : xs) = x ++ concatMap (sep ++) xs
+        let parts = intercalate [BEL.R "&"] [ map toPart ps | d <- ds, let ps = dataPieces d ]
+            startsLikeJson t = Text.take 1 (Text.stripStart t) `elem` ["{", "["]
+            source = case toSource Plain parts of
+                Just t | startsLikeJson t -> toSource Json parts
+                other -> other
+        maybe (Left "the body has a '{' or a backslash right before a variable or '{{', which hh200 can't write")
+              (Right . Text.unpack) source
+    dataPieces d = case d of
+        DataPieces ps -> ps
+        DataStdin ps -> ps
 
     -- [Vars] entries can't see each other, so a reference to an earlier
     -- literal assignment is inlined; anything else stays a {{NAME}}.
@@ -681,7 +686,6 @@ lowerCurlString (CurlSnippet assigns req) = do
                         [Lit t] -> (name, t) : literals
                         [] -> (name, "") : literals
                         _ -> literals
-                _ <- templ ("assignment " ++ name) merged
                 Right (literals', (Text.pack name, map toPart merged) : acc)
 
 -- | Parse and lower a snippet into a one-request 'Script'.
@@ -705,11 +709,12 @@ emitHhs ci = do
         Left ("the URL " <> url <> " doesn't start with http or a template, which .hhs requires; run the snippet with --curl instead")
     bodyLines <- textBodyLines (rqBody rs)
     let RhsDict hs = rqHeaders rs
-        headerLines = [ k <> ": " <> Text.concat (map partText v) | (k, v) <- sortOn fst hs ]
-        varLines = case sqVars (rqSquares rs) of
-            Just (RequestSquareVars (RhsDict d)) | not (null d) ->
-                "[Vars]" : [ k <> ": " <> Text.concat (map partText v) | (k, v) <- sortOn fst d ]
-            _ -> []
+        line (k, v) = maybe (Left (k <> " has a '{' right before a variable, which .hhs can't write; run the snippet with --curl instead"))
+                            (Right . ((k <> ": ") <>)) (toSource Plain v)
+    headerLines <- mapM line (sortOn fst hs)
+    varLines <- case sqVars (rqSquares rs) of
+        Just (RequestSquareVars (RhsDict d)) | not (null d) -> ("[Vars]" :) <$> mapM line (sortOn fst d)
+        _ -> Right []
     Right $ Text.unlines $
         [ rqMethod rs <> " " <> url ]
         ++ headerLines

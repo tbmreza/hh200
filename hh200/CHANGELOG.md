@@ -10,6 +10,30 @@ and this project adheres to the
 
 ### Changed
 
+- A script that doesn't compile is reported with its file, line and column, the source line, and a
+  hint for common mistakes, instead of a list of parser tokens. `hh200` then exits with 2, and
+  nothing was sent; a failed request or check still exits with 1. `--curl` snippets do the same.
+- `HTTP 2000` and `HTTP 200 OK` are compile errors. The first used to be sent and then fail; the
+  second expected an empty header named `OK`.
+- A script that expects a redirect (`HTTP 302`) gets the redirect itself. It used to be followed
+  first, so such a check could never pass.
+- `[Configs]` `events: 3` reads that many server-sent events, then closes the connection and runs the
+  checks, so a stream that never ends can be tested. It asks for no compression, unless the script
+  sets `Accept-Encoding`.
+- `[Configs]` `timeout: 60s` limits how long a whole response may take. Any other `[Configs]` entry
+  is a compile error; they used to be ignored.
+- `\{{` is a literal `{{` in a body, header or section value. In those, except a JSON body, two
+  backslashes before a template now mean one, and one means the escape.
+- `--curl` accepts a literal `{{` in a body or header.
+- `--verbose` shows each request and response, status and headers, on stderr.
+- `--insecure` has no short form anymore (it was `-k`).
+- `--call` prints the last response body, as `--output -` does, and no longer records the run;
+  `--record` does. `--call -` reads the script from stdin. With `--nvu` or `--duration`, `--call`
+  is a recorded load run as before.
+- A failed check says what came back and what was expected, with the start of the response body,
+  instead of printing Haskell values and the script's request.
+- A request without a body has no `Content-Type` (it was `text/plain`), and one sent by `--call` or
+  `--output` has no `x-hh-vu`.
 - A `[Captures]` or `[Vars]` entry that is exactly one `{{ }}` template keeps the value's JSON
   type. `ID: {{jsonpath "$.id"}}` on `{"id": 5}` binds the number `5`, so `>jsonpath "$.id" == ID`
   passes; before, it bound the string `"5"` and the assert failed. As a result:
@@ -28,6 +52,8 @@ and this project adheres to the
 
 ### Fixed
 
+- An invalid URL, or a missing `[MultipartFormData]` file, exited 1 without a message.
+- A URL with a query was recorded with two question marks (`/a??q=1`).
 - `[Query]` on a URL that has a query sent `?a=1?b=2`; it sends `?a=1&b=2`.
 - A repeated query, form or header name sent one glued value (`tag=ab`); each line is sent.
 - A space in a URL cut it short and sent the rest as an empty header; it is a parse error.

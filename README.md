@@ -143,7 +143,7 @@ scripts/
 The request comparison is *normalized*: method, request-target, and body are
 compared exactly (after macro expansion); headers are limited to
 `Host`/`Content-Type`/`Content-Length` plus any `-H` the test sets. Headers
-hh200 adds that curl would not (e.g. the unconditional `Content-Type` on GET)
+hh200 adds that curl would not (e.g. a `Content-Type: text/plain` on a text body)
 are surfaced as non-fatal findings rather than failures.
 
 ### Scope and skip list
@@ -194,7 +194,7 @@ hh200 -o - -C 'GET https://example.com/install.sh' | sh
 
 An unexpected status, a failed assert or a body cut short (a dropped connection) writes nothing
 and exits 1, so the shell never runs a partial script. Redirects are followed. A fetch records no
-run in the database. `--nvu` and `--duration` can't be combined with it.
+run in the database unless `--record` is given. `--nvu` and `--duration` can't be combined with it.
 
 ## HTTPS
 `https://` URLs work out of the box: hh200 verifies the server's certificate and host name against
@@ -205,7 +205,7 @@ For a server whose certificate the system doesn't trust, such as a dev server wi
 
 ```sh
 hh200 --cacert dev-ca.pem flow.hhs   # also trust this CA; certificates are still verified
-hh200 --insecure flow.hhs            # (-k) skip verification entirely
+hh200 --insecure flow.hhs            # skip verification entirely
 ```
 
 - `--cacert PATH` takes a PEM file (one or more certificates) or a directory of them, adds them to
@@ -220,8 +220,7 @@ fail with `peer does not support Extended Main Secret`.
 
 ## Instruction for coding agents
 Paste this into `AGENTS.md` or `CLAUDE.md` to have a coding agent use hh200 for its one-off API
-requests. It needs a build with `-o`, `--var` and the strict asserts of
-[#73](https://github.com/tbmreza/hh200/pull/73); `v0.1.0` has none of them. It is guidance, which an
+requests. It needs a build with `--call -`, which `v0.1.0` doesn't have. It is guidance, which an
 agent can forget. To enforce it, add a deny rule or hook for `curl` in the agent's settings, and
 leave a way through for the fallback cases below.
 
@@ -232,11 +231,11 @@ For one-off requests to an HTTP API, run `hh200` instead of curl, wget or a Pyth
 This is not about code you write, CI scripts, package managers, `git`, `gh` or your web-fetch tool.
 
 Write the request in a quoted heredoc, so the shell leaves `$`, quotes and apostrophes alone.
-Always pass `-o -`: it prints the last response body and keeps the request out of hh200's database.
+`--call -` reads the script from stdin and prints the last response body. It records nothing.
 
 ```sh
 # Headers, query, JSON body, accepted statuses: in this order
-hh200 -o - /dev/stdin <<'EOF'
+hh200 --call - <<'EOF'
 POST http://localhost:9999/items
 Accept: application/json
 [Query]
@@ -246,7 +245,7 @@ HTTP 200 201
 EOF
 
 # Form fields
-hh200 -o - /dev/stdin <<'EOF'
+hh200 --call - <<'EOF'
 POST http://localhost:9999/login
 [Form]
 user: ann
@@ -254,19 +253,19 @@ pass: s3cret
 EOF
 
 # Any other one-line body goes between backticks
-hh200 -o - /dev/stdin <<'EOF'
+hh200 --call - <<'EOF'
 PUT http://localhost:9999/items/5/tags
 `["a", "b"]`
 EOF
 
 # Shell values: HH200_VAR_NAME for secrets, --var for the rest; both are {{NAME}} in the script
-HH200_VAR_TOKEN="$TOKEN" hh200 -o - --var "ID=$ID" /dev/stdin <<'EOF'
+HH200_VAR_TOKEN="$TOKEN" hh200 --var "ID=$ID" --call - <<'EOF'
 GET http://localhost:9999/items/{{ID}}
 Authorization: Bearer {{TOKEN}}
 EOF
 
 # Capture a value, use it in the next request, check the last response
-hh200 -o - /dev/stdin <<'EOF'
+hh200 --call - <<'EOF'
 POST http://localhost:9999/login
 { "user": "ann" }
 HTTP 200
@@ -284,13 +283,24 @@ Content-Type: application/json
 EOF
 ```
 
-- Exit 0 means every request passed its checks. On any failure: exit 1 and no body.
+- Exit 0: every request passed its checks.
+- Exit 2: the script doesn't compile, and nothing was sent. Show me the error word for word, then fix
+  the script and run it again.
+- Exit 1: a request or a check failed. stdout is empty; stderr says what came back, with the start of
+  the response body. Report it.
 - Only status 200 passes unless an `HTTP` line lists others: `HTTP 200 201 404`. For a request that
   creates or changes data, list every success status you expect.
 - A failure can come after the server acted. Before repeating a request that changes data, check
   whether it took effect.
-- To see an error body, list its status, or repeat a read-only request with `HH200_DEBUG=1`. Debug
-  output shows tokens in full and cuts the body at 1,000 characters.
+- stderr shows the first 20 lines or 1,000 characters of a body. To get an error body whole, list its
+  status, as in `HTTP 200 404`.
+- A literal `{{` is written `\{{`.
+- A response may take 30 seconds to start. To allow more, or less, add `[Configs]` with
+  `timeout: 120s` below the headers: it limits the whole response.
+- If the response is a stream of server-sent events that doesn't end, add `events: 3` under
+  `[Configs]` to stop after three. All must arrive within `timeout`, or 30 seconds without one.
+- To see response headers, add `--verbose`: they go to stderr.
+- Redirects are followed. To get the redirect itself, expect it: `HTTP 302`.
 - `$NAME` in the script is plain text. Use `{{NAME}}`, and make sure the variable isn't empty.
 - `{{NAME}}` from `--var` is a string: `{ "n": {{N}} }` sends `"5"`. Write a number in the script.
 - `[Captures]` and `[Asserts]` need an `HTTP` line above them. Asserts take `==`, `!=`, `<=`, `>=`,
@@ -305,9 +315,7 @@ EOF
 Use curl instead, and say why, when:
 
 - hh200 isn't installed or won't start there (a container, CI, an ssh host)
-- you need to see response headers, or a redirect itself (hh200 always follows them)
-- the response streams (SSE), or takes over 30 seconds to start
-- the body needs a literal `{{`
+- you need to watch a stream live: hh200 prints it once enough events arrived and the checks passed
 - the script still doesn't parse after one fix; show the script, without secrets, and the error
 
 A failed check or an unexpected status is a result to report, not a reason to switch to curl.

@@ -3,16 +3,18 @@
 {-# LANGUAGE ScopedTypeVariables #-}
 module P where
 
-import           Data.List (intercalate, isPrefixOf, tails)
+import           Data.List (isPrefixOf, tails)
 import           Data.Maybe (fromMaybe)
+import           Text.Read (readMaybe)
 import qualified Data.Text as Text
 import           Control.Monad.Trans.Except (ExceptT, throwE)
 import           Network.HTTP.Types.Status (Status, mkStatus)
 
 import qualified BEL
 import           Hh200.Asserts (checkAssert)
+import           Hh200.Template (valueParts)
 import           Hh200.Types
-import           L (AlexPosn (..), Token (..))
+import           L (Token (..))
 
 }
 
@@ -20,7 +22,7 @@ import           L (AlexPosn (..), Token (..))
 %tokentype { Token }
 %error { parseError }
 %token
-    d           { DIGITS _ $$ }
+    d           { DIGITS _ _ }
 
     identifier  { IDENTIFIER _ $$ }
 
@@ -137,7 +139,7 @@ response :: { ResponseSpec }
 response : response_parts crlf { mkResponse $1 }
 
 response_parts :: { ([Status], Maybe RhsDict, (Maybe ResponseSquare, Maybe ResponseSquare), Maybe String) }
-response_parts : "HTTP" response_codes crlf opt_expected opt_rsqrs opt_body { (map statusFrom $2, $4, $5, $6) }
+response_parts : "HTTP" response_codes crlf opt_expected opt_rsqrs opt_body { ($2, $4, $5, $6) }
                | bindings opt_rsqrs opt_body                              { ([], Just (unquoted $1), $2, $3) }
                | response_sqrs opt_body                                   { ([], Nothing, $1, $2) }
                | braced                                                   { ([], Nothing, rpSquaresNothing, Just $1) }
@@ -166,9 +168,9 @@ expr_lines :: { [Token] }
 expr_lines : line crlf            { [$1] }
            | expr_lines line crlf { ($1 ++ [$2]) }
 
-response_codes :: { [Int] }
-response_codes : d                { [read $1] }
-               | response_codes d { $1 ++ [read $2] }
+response_codes :: { [Status] }
+response_codes : d                {% statusCode $1 `thenE` \c -> returnE [c] }
+               | response_codes d {% statusCode $2 `thenE` \c -> returnE ($1 ++ [c]) }
 
 -- The raw values, for 'verbatim' or 'unquoted'.
 bindings :: { [(String, String)] }
@@ -213,27 +215,26 @@ checkItemNames = go []
     go seen ((ci, Nothing) : rest) = fmap (ci :) (go seen rest)
     go seen ((ci, Just (NameClause depToks nameTok)) : rest) =
         case [ d | d <- depToks, nameOf d `notElem` seen ] of
-            (d : _) -> nameError d ("\"" ++ nameOf nameTok ++ "\" depends on \"" ++ nameOf d
-                                    ++ "\", which isn't the name of an earlier item")
+            (d : _) -> nameError d (quote nameTok <> " depends on " <> quote d
+                                    <> ", which isn't the name of an earlier item")
             []
                 | nameOf nameTok `elem` seen ->
-                    nameError nameTok ("\"" ++ nameOf nameTok ++ "\" names two items")
+                    nameError nameTok (quote nameTok <> " names two items")
                 | otherwise -> fmap (ci :) (go (nameOf nameTok : seen) rest)
-    nameError t msg = case t of
-        QUOTED (AlexPn _ l c) _ ->
-            failE ("line " ++ show l ++ ", column " ++ show c ++ ": " ++ msg) [t]
-        _ -> failE msg [t]
+    quote t = "\"" <> Text.pack (nameOf t) <> "\""
+    nameError t msg = refuse t msg
+        "each name is used once, and an item can only depend on items above it"
 
 -- | Refuse an assert line BEL would quietly misread, at its position.
 checkAsserts :: [Token] -> E [Text.Text]
 checkAsserts = mapM check
   where
     check t = case t of
-        LINE (AlexPn _ l c) s -> case checkAssert (Text.pack s) of
+        LINE _ s -> case checkAssert (Text.pack s) of
             Right _ -> returnE (Text.pack s)
-            Left msg -> failE ("line " ++ show l ++ ", column " ++ show c ++ ": bad assert `>"
-                               ++ s ++ "`: " ++ Text.unpack msg) [t]
-        _ -> failE "expected an assert line" [t]
+            Left msg -> refuse t ("bad assert: " <> msg)
+                "an assert is '>' and one expression, like >jsonpath \"$.id\" == 5"
+        _ -> refuse t "expected an assert line" "assert lines start with '>'"
 
 setResponseSquare sq (a, c) = case sq of
     ResponseSquareCaptures _ -> (Just sq, c)
@@ -254,8 +255,12 @@ hasBalancedMustache s = countOpen > 0 && countOpen == countClose
 countSub :: String -> String -> Int
 countSub needle = length . filter (isPrefixOf needle) . tails
 
-statusFrom :: Int -> Status
-statusFrom n = mkStatus n ""
+-- | An expected status: three digits, not starting with 0.
+statusCode :: Token -> E Status
+statusCode t = case t of
+    DIGITS _ s | length s == 3, take 1 s /= "0", Just n <- readMaybe s -> returnE (mkStatus n "")
+    _ -> refuse t "not a status code"
+                  "a status code has three digits: HTTP 200, or HTTP 200 201 to accept either"
 
 mkRequest :: String -> LexedUrl -> Maybe RhsDict -> RequestSquares -> Maybe String -> RequestSpec
 mkRequest method url mHeaders squares mBody =
@@ -279,7 +284,7 @@ mkResponse (statuses, mHeaders, squares, mBody) =
 -- | Bindings that go on the wire (request headers, query, form, cookies), where double
 -- quotes are part of the value: @If-None-Match: "abc"@.
 verbatim :: [(String, String)] -> RhsDict
-verbatim bs = RhsDict [ (Text.pack k, BEL.partitions (Text.pack v)) | (k, v) <- bs ]
+verbatim bs = RhsDict [ (Text.pack k, valueParts (Text.pack v)) | (k, v) <- bs ]
 
 -- | Bindings that stay in the script (@[Vars]@, @[Captures]@, @[Configs]@,
 -- expected response headers), where one pair of surrounding double quotes only delimits it.
@@ -290,60 +295,27 @@ unquoted bs = verbatim [ (k, trimQuotes v) | (k, v) <- bs ]
 stripRhs :: String -> String
 stripRhs = reverse . dropWhile (== ' ') . reverse . dropWhile (\c -> c == ':' || c == ' ')
 
+-- | Why a token list isn't a script. 'Hh200.Diagnose' words it for the user.
+data ParseFailure
+    = SyntaxError [Token]
+      -- ^ The grammar stopped here: the tokens it couldn't use, empty when
+      -- the script ended too early.
+    | Refused Token Text.Text Text.Text
+      -- ^ It fits the grammar but means nothing: the token at fault, the
+      -- message and the hint.
+    deriving (Eq, Show)
+
 parseError :: [Token] -> E a
-parseError tokens = failE ("Parse error on tokens:\n" ++ prettyTokens tokens) tokens
+parseError = throwE . SyntaxError
 
-prettyTokens :: [Token] -> String
-prettyTokens = intercalate "\n" . map (("  " ++) . prettyToken) . take 10
+refuse :: Token -> Text.Text -> Text.Text -> E a
+refuse t msg hint = throwE (Refused t msg hint)
 
-prettyToken :: Token -> String
-prettyToken t = case t of
-    LN p           -> "LN " ++ showPos p
-    DIGITS p s     -> "DIGITS " ++ showPos p ++ " " ++ show s
-    IDENTIFIER p s -> "IDENTIFIER " ++ showPos p ++ " " ++ show s
-    SEP p          -> "SEP " ++ showPos p
-    METHOD p s     -> "METHOD " ++ showPos p ++ " " ++ show s
-    VERSION p s    -> "VERSION " ++ showPos p ++ " " ++ show s
-    BRACE_OPN p    -> "BRACE_OPN " ++ showPos p
-    BRACE_CLS p    -> "BRACE_CLS " ++ showPos p
-    PAREN_OPN p    -> "PAREN_OPN " ++ showPos p
-    PAREN_CLS p    -> "PAREN_CLS " ++ showPos p
-    LIST_OPN p     -> "LIST_OPN " ++ showPos p
-    LIST_CLS p     -> "LIST_CLS " ++ showPos p
-    COLON p        -> "COLON " ++ showPos p
-    QUOTE p        -> "QUOTE " ++ showPos p
-    KW_THEN p      -> "KW_THEN " ++ showPos p
-    KW_HTTP p      -> "KW_HTTP " ++ showPos p
-    KW_CONFIGS p   -> "KW_CONFIGS " ++ showPos p
-    KW_CAPTURES p  -> "KW_CAPTURES " ++ showPos p
-    KW_ASSERTS p   -> "KW_ASSERTS " ++ showPos p
-    URL p s        -> "URL " ++ showPos p ++ " " ++ show s
-    QUOTED p s     -> "QUOTED " ++ showPos p ++ " " ++ show s
-    BRACED p s     -> "BRACED " ++ showPos p ++ " " ++ show s
-    BRACE_ENCLOSED p s -> "BRACE_ENCLOSED " ++ showPos p ++ " " ++ show s
-    TEXT_BLOCK p _ s -> "TEXT_BLOCK " ++ showPos p ++ " " ++ show s
-    RHS p s        -> "RHS " ++ showPos p ++ " " ++ show s
-    JSONPATH p s   -> "JSONPATH " ++ showPos p ++ " " ++ show s
-    LINE p s       -> "LINE " ++ showPos p ++ " " ++ show s
-    KW_COOKIES p -> "KW_COOKIES " ++ showPos p
-    KW_VARS p -> "KW_VARS " ++ showPos p
-    KW_QUERY p -> "KW_QUERY " ++ showPos p
-    KW_FORM p -> "KW_FORM " ++ showPos p
-    KW_MULTIPART p -> "KW_MULTIPART " ++ showPos p
-    EOF p          -> "EOF " ++ showPos p
-
-showPos :: AlexPosn -> String
-showPos (AlexPn _ l c) = "(" ++ show l ++ ":" ++ show c ++ ")"
-
-
-type E a = ExceptT (String, [Token]) IO a
+type E a = ExceptT ParseFailure IO a
 
 thenE :: E a -> (a -> E b) -> E b
 thenE = (>>=)
 
 returnE :: a -> E a
 returnE = return
-
-failE :: String -> [Token] -> E a
-failE err tokens = throwE (err, tokens)
 }

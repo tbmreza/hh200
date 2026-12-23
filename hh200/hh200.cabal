@@ -33,13 +33,17 @@ library
       Hh200.Curl
       Hh200.Dashboard
       Hh200.Database
+      Hh200.Diagnose
+      Hh200.EventStream
       Hh200.Execution
       Hh200.Http
       Hh200.Inputs
       Hh200.LanguageServer
       Hh200.McpServer
+      Hh200.Report
       Hh200.Runner
       Hh200.Scanner
+      Hh200.Template
       Hh200.TokenBucketWorkerPool
       Hh200.Types
       Hh200.Validate
@@ -131,8 +135,10 @@ test-suite hh200-test
       CurlUnitSpec
       DashboardSpec
       DatabaseSpec
+      DiagnoseSpec
       ExecutionRunSpec
       ExecutionSpec
+      EventStreamSpec
       FetchBodySpec
       ForegroundRunSpec
       LspSpec

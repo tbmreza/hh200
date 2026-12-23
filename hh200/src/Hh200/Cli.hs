@@ -42,7 +42,7 @@ import qualified Hh200.Database as AppDb
 import           Hh200.LanguageServer (runTcp, runStdio)
 import           Hh200.McpServer (runMcpStdio)
 import           Hh200.Dashboard (startServer)
-import           Hh200.Runner (ForegroundRun (..), defaultRunName, fetchBody, runForeground)
+import           Hh200.Runner (ForegroundRun (..), defaultRunName, runForeground, runOnce)
 import qualified Hh200.Http as Http
 
 
@@ -62,6 +62,8 @@ data Args = Args
   , insecure ::    Bool      -- ^ --insecure: don't verify TLS certificates
   , caCerts ::     [FilePath] -- ^ --cacert PATH: extra CAs to trust (repeatable)
   , output ::      Maybe FilePath -- ^ -o PATH: write the last response body there (- for stdout)
+  , record ::      Bool      -- ^ --record: record a run that isn't recorded by default
+  , verbose ::     Bool      -- ^ --verbose: show each request's and response's headers
   } deriving (Show, Eq)
 
 data MainThread =
@@ -188,9 +190,11 @@ mainCommand = build <$> sourceArgument
                     <*> insecureFlag
                     <*> caCertOptions
                     <*> outputOption
+                    <*> recordFlag
+                    <*> verboseFlag
     where
-    build :: Maybe String -> Bool -> Bool -> Int -> Int -> Maybe Int -> Bool -> Bool -> [String] -> Bool -> Bool -> Bool -> [FilePath] -> Maybe FilePath -> Args
-    build src ver cl n dur lspP lspS mcpS vs cu em ins cas out = mkArgs
+    build :: Maybe String -> Bool -> Bool -> Int -> Int -> Maybe Int -> Bool -> Bool -> [String] -> Bool -> Bool -> Bool -> [FilePath] -> Maybe FilePath -> Bool -> Bool -> Args
+    build src ver cl n dur lspP lspS mcpS vs cu em ins cas out rec' verb = mkArgs
       { source      = src
       , version     = ver
       , call        = cl
@@ -205,11 +209,13 @@ mainCommand = build <$> sourceArgument
       , insecure    = ins
       , caCerts     = cas
       , output      = out
+      , record      = rec'
+      , verbose     = verb
       }
 
 sourceArgument :: Parser (Maybe String)
 sourceArgument = optional $ argument str
-    (metavar "SOURCE" <> help "Path of source program")
+    (metavar "SOURCE" <> help "Path of a script, or - for stdin; with --call, the script itself")
  
 versionFlag :: Parser Bool
 versionFlag = switch
@@ -227,7 +233,8 @@ nvuOption = option auto
  
 callFlag :: Parser Bool
 callFlag = switch
-    (long "call" <> short 'C' <> help "Execute a script snippet directly")
+    (long "call" <> short 'C' <> help "SOURCE is the script itself (- for stdin). \
+                                         \Prints the last response body if every check passed; records no run")
  
 durationOption :: Parser Int
 durationOption = option auto
@@ -266,7 +273,7 @@ emitHhsFlag = switch
 
 insecureFlag :: Parser Bool
 insecureFlag = switch
-    (long "insecure" <> short 'k' <> help "Don't verify TLS certificates (self-signed dev servers); \
+    (long "insecure" <> help "Don't verify TLS certificates (self-signed dev servers); \
                                           \prefer --cacert, which still checks them")
 
 caCertOptions :: Parser [FilePath]
@@ -284,8 +291,18 @@ outputOption = optional $ strOption
  <> metavar "PATH"
  <> help "Run the script once and write the last response body to PATH \
          \(- for stdout), only if every request passed its checks. \
-         \Records no run. E.g. hh200 -o - -C 'GET URL' | sh"
+         \Records no run"
   )
+
+verboseFlag :: Parser Bool
+verboseFlag = switch
+    (long "verbose" <> help "Show each request and response, status and headers, on stderr \
+                            \(credentials the script sends are redacted)")
+
+recordFlag :: Parser Bool
+recordFlag = switch
+    (long "record" <> help "Record this run in the database, headers and bodies included, when it \
+                           \otherwise wouldn't be (--call, --output)")
 
 mcpStdioFlag :: Parser Bool
 mcpStdioFlag = switch
@@ -300,6 +317,13 @@ dieWith :: Text -> IO a
 dieWith msg = do
     TIO.hPutStrLn stderr ("error: " <> msg)
     exitWith (ExitFailure 1)
+
+-- | Report a script that doesn't compile and exit with status 2, which says
+-- nothing was sent; a failed request or check exits with 1.
+dieUncompiled :: Text -> Text -> [Diagnostic] -> IO a
+dieUncompiled name src diags = do
+    mapM_ (TIO.hPutStrLn stderr . Scanner.renderDiagnostic name src) diags
+    exitWith (ExitFailure 2)
 
 -- go and goMode indirection: debug programming directly in Script structs.
 go :: Args -> IO ()
@@ -366,10 +390,7 @@ go args@Args { curlSnippet = True, source = Just src } = do
         if exists then readFile src else do
             dieWith ("file not found: " <> pack src)
     case Curl.curlToScript text of
-        Left d -> do
-            let (l, c) = spanStart (diagSpan d)
-            TIO.hPutStrLn stderr (pack (src ++ ":" ++ show l ++ ":" ++ show c) <> ": error: " <> diagMessage d)
-            exitWith (ExitFailure 1)
+        Left d -> dieUncompiled (if src == "-" then "<stdin>" else pack src) text [d]
         Right (script, warnings) -> do
             mapM_ (\w -> TIO.hPutStrLn stderr ("warning: " <> w)) warnings
             if emitHhs args
@@ -382,39 +403,30 @@ go args@Args { curlSnippet = True, source = Just src } = do
 go Args { emitHhs = True } = do
     dieWith "--emit-hhs needs --curl SOURCE"
 
--- Script execution.
--- hh200 flow.hhs
-go args@Args { duration = 1, call = False, source = Just path } = do
-    exists <- doesFileExist path
-    if not exists then do
-        dieWith ("file not found: " <> pack path)
-    else do
-        analyzed <- Scanner.analyze path
-        case analyzed of
-            Right script -> goMode script args
-            Left err -> do
-                dieWith err
-
--- Inline program execution.
+-- Inline program execution, from the argument or stdin.
 -- hh200 --call "GET http://localhost:9999/health"
-go args@Args { call = True, source = Just snip } = do
-    analyzed <- Scanner.analyze (snippet (pack snip))
-    case analyzed of
-        Right script -> goMode script args
-        Left err -> do
-            dieWith err
+-- hh200 --call - <<'EOF'
+go args@Args { call = True, source = Just "-" } = do
+    src <- TIO.getContents
+    runSource "<stdin>" src args
+go args@Args { call = True, source = Just snip } = runSource "<call>" (pack snip) args
 
--- Load test mode.
+-- Script execution, once or as a load test.
+-- hh200 flow.hhs
 -- hh200 flow.hhs --duration=30
-go args@Args { duration = _n, call = False, source = Just path } = do
-    mScript <- Scanner.analyze path
-    case mScript of
-        Left err -> do
-            dieWith err
-        Right script  -> goMode script args
+go args@Args { source = Just path } = do
+    exists <- doesFileExist path
+    if exists
+        then readFile path >>= \src -> runSource (pack path) (pack src) args
+        else dieWith ("file not found: " <> pack path)
 
 -- Verifiable with `echo $?` which prints last exit code in shell.
 go _ = exitWith (ExitFailure 1)
+
+-- | Compile a script and run it; the name goes in front of its errors.
+runSource :: Text -> Text -> Args -> IO ()
+runSource name src args =
+    Scanner.parseWithDiagnostics src >>= either (dieUncompiled name src) (`goMode` args)
 
 -- | Resolve config / static-check a script without executing its side effects.
 -- Not implemented yet: it exits with an error. Future work:
@@ -431,10 +443,17 @@ goMode :: Script -> Args -> IO ()
 goMode script args = do
     inputs <- runInputs
     case output args of
-        Nothing -> testSimple inputs
         Just path -> writeBody inputs path
+        Nothing | oneOff -> writeBody inputs "-"
+                | otherwise -> testSimple inputs
 
     where
+    -- A script given on the spot is a request whose answer someone wants; a
+    -- script file, or any load, is a check.
+    oneOff = call args && nvu args == 1 && duration args == 0
+
+    scriptPath = if call args then "" else pack (fromMaybe "" (source args))
+
     -- Script of single call item, repeatedly fired for duration unless
     -- interrupted.
     -- External variables and the file policy. Files named by a script file
@@ -459,16 +478,18 @@ goMode script args = do
             { riVars = externalVars environment cliVars
             , riFiles = FilePolicy { fpBaseDir = baseDir, fpRoot = Nothing }
             , riTls = tls
+            , riVerbose = verbose args
             }
 
-    -- -o PATH: one request sequence, nothing recorded, and the body written
+    -- One request sequence, recorded only with --record, and the body written
     -- only once it has been read whole and passed every check.
     writeBody :: RunInputs -> FilePath -> IO ()
     writeBody inputs path = do
         when (nvu args /= 1 || duration args /= 0) $ do
             hPutStrLn stderr "error: --output runs the script once: it can't be combined with --nvu or --duration"
             exitWith (ExitFailure 2)
-        fetched <- fetchBody inputs script
+        let recording = if record args then Just (cliRunName args, scriptPath) else Nothing
+        fetched <- runOnce recording inputs script
         case fetched of
             Nothing -> exitWith (ExitFailure 1)
             Just body
@@ -485,7 +506,7 @@ goMode script args = do
             (\stop -> void $ installHandler sigINT (CatchOnce stop) Nothing)
             ForegroundRun
                 { frName = cliRunName args
-                , frScriptPath = if call args then "" else pack (fromMaybe "" (source args))
+                , frScriptPath = scriptPath
                 , frInputs = inputs
                 , frScript = script
                 , frNvu = nvu args
@@ -521,4 +542,6 @@ mkArgs = Args { mode = HttpLoad
               , insecure = False
               , caCerts = []
               , output = Nothing
+              , record = False
+              , verbose = False
               }

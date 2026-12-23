@@ -25,7 +25,10 @@ import           Hh200.Execution
 import           Hh200.Inputs (externalVars, parseVarArg)
 import           Hh200.Types (LexedUrl (..), newEnv)
 import qualified Data.Text.Encoding as TE
-import           Hh200.Types (RhsDict (..), RequestSquare(..), RequestSquares(..), rqSquaresNothing, RequestSpec(..), CallItem(..), mkCallItem, present)
+import           Hh200.Report (bodyExcerpt, statusProblem)
+import           Network.HTTP.Types.Status (status201, status404)
+import           Hh200.Template (Syntax (..), toSource, valueParts)
+import           Hh200.Types (parseDuration, RhsDict (..), RequestSquare(..), RequestSquares(..), rqSquaresNothing, RequestSpec(..), CallItem(..), mkCallItem)
 
 
 spec :: TestTree
@@ -151,6 +154,29 @@ phase0Tests = testGroup "phase 0"
       let body = "{\"a\": \"{{S\"}"
       out <- renderJsonBody bodyEnv body
       assertEqual "unchanged" body out
+  , testCase "\\{{ is a literal {{ in JSON and text bodies, next to real templates" $ do
+      let env = bodyEnv { BEL.bindings = HM.fromList [("X", Aeson.String "v")] }
+          check body expected = renderBody env body >>= assertEqual (Text.unpack body) expected
+      check "{\"t\": \"Hi \\{{name}}, {{X}}\"}" "{\"t\": \"Hi {{name}}, v\"}"
+      check "Hi \\{{name}}, {{X}}" "Hi {{name}}, v"
+      check "\\{{X}}" "{{X}}"
+      -- A backslash before a template: halved in text, JSON's own in JSON.
+      check "C:\\\\{{X}}" "C:\\v"
+      check "{\"p\": \"C:\\\\{{X}}\"}" "{\"p\": \"C:\\\\v\"}"
+      check "a\\b {{X}} \\" "a\\b v \\"
+      check "\\{{unclosed" "{{unclosed"
+  , testCase "\\{{ works in a header, and the name in it needn't be bound" $ do
+      let ci = withBody "\\{{NOPE}}" (RhsDict [("X-T", valueParts "a \\{{b}} {{S}}")])
+      unboundNames bodyEnv ci @?= []
+      valueParts "a \\{{b}} {{S}}" @?= [BEL.R "a {{b}} ", BEL.L "S"]
+  , testCase "toSource reads back as the same parts" $ do
+      let same ps = fmap valueParts (toSource Plain ps) @?= Just ps
+      mapM_ same [ [BEL.R "{{a}} \\{{ {{{"], [BEL.R "\\\\", BEL.L "X", BEL.R "}} {{"], [BEL.L "X", BEL.L "Y"] ]
+      toSource Plain [BEL.R "{", BEL.L "X"] @?= Nothing
+      toSource Json [BEL.R "{\"a\": \"\\", BEL.L "X", BEL.R "\"}"] @?= Nothing
+  , testCase "parseDuration" $ do
+      map parseDuration ["500ms", "60s", "2m", "1440m"] @?= map Just [500000, 60000000, 120000000, 86400000000]
+      map parseDuration ["", "60", "s", "0s", "-1s", "1.5s", "1 s", "1441m", "1h"] @?= replicate 9 Nothing
   , testCase "buildRequest: a script Content-Type is not duplicated" $ do
       let hs = RhsDict [("Content-Type", [BEL.R "application/vnd.api+json"])]
           ci = withBody "{\"a\": 1}" hs
@@ -159,9 +185,9 @@ phase0Tests = testGroup "phase 0"
   , testCase "buildRequest: a JSON body defaults to application/json" $ do
       req <- buildRequest Nothing bodyEnv (withBody "{\"a\": 1}" (RhsDict []))
       assertEqual "Content-Type" [BS.pack "application/json"] (contentTypes req)
-  , testCase "buildRequest: an empty body keeps text/plain" $ do
+  , testCase "buildRequest: no body, no Content-Type" $ do
       req <- buildRequest Nothing bodyEnv (withBody "" (RhsDict []))
-      assertEqual "Content-Type" [BS.pack "text/plain"] (contentTypes req)
+      assertEqual "Content-Type" [] (contentTypes req)
   , testCase "buildRequest: the body is rendered and UTF-8 encoded" $ do
       req <- buildRequest Nothing bodyEnv (withBody "{\"s\": \"{{S}}\"}" (RhsDict []))
       case HC.requestBody req of
@@ -185,17 +211,21 @@ phase0Tests = testGroup "phase 0"
           (describeHttpException (tlsFail (TLS.Error_Protocol "certificate has expired" TLS.CertificateExpired)))
   , testCase "describeHttpException: a bad URL names it" $
       assertBool "names the URL" ("nope" `Text.isInfixOf` describeHttpException (HC.InvalidUrlException "nope" "Invalid URL"))
+  , testCase "bodyExcerpt: long bodies are cut, binary isn't shown, control characters are dropped" $ do
+      bodyExcerpt "" @?= []
+      bodyExcerpt "a\n\ESC[31mb\n" @?= ["a", "[31mb"]
+      bodyExcerpt "\0\1\2" @?= ["(3 bytes of binary data)"]
+      map Text.length (bodyExcerpt (L8.replicate 5000 'a')) @?= [1000, 3]
+      length (bodyExcerpt (L8.intercalate "\n" (replicate 50 "x"))) @?= 21
+  , testCase "statusProblem: a success the script didn't list says how to accept it" $ do
+      statusProblem status201 [] @?= "got 201 Created, expected 200 (write HTTP 201 below the request to accept it)"
+      statusProblem status201 [status200, status404] @?= "got 201 Created, expected 200 or 404"
   , testCase "redactHeader: credential headers are redacted, others kept" $ do
       let redacted n = snd (redactHeader (CI.mk n, "secret"))
       mapM_ (\n -> assertEqual (BS.unpack n) "[REDACTED]" (redacted n))
           ["Authorization", "authorization", "Proxy-Authorization", "Cookie", "Set-Cookie", "X-Api-Key", "X-Auth-Token"]
       mapM_ (\n -> assertEqual (BS.unpack n) "secret" (redacted n))
           ["Content-Type", "Accept", "X-Request-Id"]
-  , testCase "present: Authorization is redacted" $ do
-      let hs = RhsDict [("Authorization", [BEL.R "Bearer re_live_123"])]
-          out = present (withBody "" hs)
-      assertBool ("leaked: " ++ Text.unpack out) (not ("re_live_123" `Text.isInfixOf` out))
-      assertBool ("not marked: " ++ Text.unpack out) ("[REDACTED]" `Text.isInfixOf` out)
   ]
   where
     withBody b hs = mkCallItem

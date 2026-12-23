@@ -1,8 +1,7 @@
 # End-to-end golden tests: run the built hh200 binary against the local ocapi
 # server, which scripts/e2e.sh starts on 127.0.0.1:$HH200_E2E_PORT (default 18080)
 # and passes to the scripts as {{BASE}} through HH200_VAR_BASE. stdout/stderr are
-# redirected because hh200 emits verbose `present`/trace output; the exit code
-# is the primary signal (fail-fast contract).
+# redirected where only the exit code matters (fail-fast contract).
 
 # 1. A request whose assertions pass exits 0.
 $ hh200 examples/e2e/echo.hhs >/dev/null 2>/dev/null
@@ -14,7 +13,7 @@ $ hh200 examples/e2e/health.hhs >/dev/null 2>/dev/null
 
 # 3. A status-code mismatch fails the assertion and exits non-zero.
 $ hh200 examples/e2e/status-mismatch.hhs >/dev/null
->2 /status=/
+>2 /got 500 Internal Server Error, expected 200/
 >= !0
 
 # 4. An unreachable server exits non-zero.
@@ -30,4 +29,34 @@ $ hh200 --version
 # 6. A non-ASCII argument reaches the server intact without a UTF-8 locale.
 $ LC_ALL=C hh200 -o - -C "$(printf 'POST {{BASE}}/echo\n{ "s": "café" }')" 2>/dev/null
 > /café/
+>= 0
+
+# 7. --call - reads the script from stdin and prints the response body, and
+#    neither opens nor creates the database.
+$ d=$(mktemp -d); printf 'POST {{BASE}}/echo\n{ "k": 9 }' | HH200_SQLITE=$d/app.db hh200 --call -; ls -A "$d"; rmdir "$d"
+> /"k":/
+>2
+>= 0
+
+# 8. A failed check prints nothing on stdout, and says what came back on stderr.
+$ printf 'GET {{BASE}}/status/500' | hh200 --call -
+>
+>2 /got 500 Internal Server Error, expected 200/
+>= 1
+
+# 9. A script that doesn't compile exits with 2.
+$ printf 'GET {{BASE}}/health\nHTTP *' | hh200 --call -
+>
+>2 /<stdin>:2:6: error: expected a status code after HTTP/
+>= 2
+
+# 10. --verbose puts headers on stderr and leaves stdout to the body.
+$ printf 'GET {{BASE}}/health' | hh200 --verbose --call - | grep -c '^[<>] '
+> /^0$/
+>2 /< 200 OK/
+>= 1
+
+# 11. [Configs] events stops an endless stream after that many events.
+$ printf 'GET {{BASE}}/sse?events=0\n[Configs]\nevents: 2\nHTTP 200\nContent-Type: text/event-stream' | hh200 --call - | grep -c '^data:'
+> /^2$/
 >= 0
