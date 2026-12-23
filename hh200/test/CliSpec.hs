@@ -1,7 +1,5 @@
 {-# LANGUAGE OverloadedStrings #-}
 
--- | CLI paths that used to crash on an @undefined@ stub: they exit with a
--- status now.
 module CliSpec (spec) where
 
 import           Control.Exception (finally, try)

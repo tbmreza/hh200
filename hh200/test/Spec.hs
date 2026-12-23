@@ -23,9 +23,9 @@ import qualified CorpusSpec
 import qualified ReleaseScriptSpec
 import qualified VersionSpec
 
--- Run everything on a single thread: the Dashboard tests mutate process-global
--- environment variables (HH200_SQLITE, HH200_CONTROL_SOCKET), so they must not
--- run concurrently with one another.
+-- Run tests on a single thread: the Dashboard mutates process-global
+-- environment variables (HH200_SQLITE, HH200_CONTROL_SOCKET), so they must
+-- not run concurrently with one another.
 main :: IO ()
 main = defaultMain $ localOption (NumThreads 1) $ testGroup "Hh200 Tests"
   [ CliSpec.spec
