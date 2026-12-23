@@ -37,7 +37,6 @@ module Hh200.Curl
 
 import           Control.Monad (foldM, forM, unless, when)
 import           Data.Char (isAlpha, isAlphaNum, isSpace)
-import qualified Data.HashMap.Strict as HM
 import           Data.List (isInfixOf, isPrefixOf, sortOn)
 import           Data.Maybe (fromMaybe, isJust, listToMaybe)
 import           Data.Text (Text)
@@ -628,12 +627,12 @@ lowerCurlString (CurlSnippet assigns req) = do
             then LexedUrlSegments (BEL.partitions (Text.pack urlText))
             else LexedUrlFull (Text.pack urlText)
         squares = if null vars then rqSquaresNothing
-                  else rqSquaresNothing { sqVars = Just (RequestSquareVars (RhsDict (HM.fromList vars))) }
+                  else rqSquaresNothing { sqVars = Just (RequestSquareVars (RhsDict vars)) }
         spec = RequestSpec
             { rqMethod = Text.pack (crMethod req)
             , rqSquares = squares
             , rqUrl = url
-            , rqHeaders = RhsDict (HM.fromList [ (Text.pack n, v) | (n, v) <- allHeaders ])
+            , rqHeaders = RhsDict [ (Text.pack n, v) | (n, v) <- allHeaders ]
             , rqBody = Text.pack body
             }
         warnings =
@@ -706,10 +705,10 @@ emitHhs ci = do
         Left ("the URL " <> url <> " doesn't start with http or a template, which .hhs requires; run the snippet with --curl instead")
     bodyLines <- textBodyLines (rqBody rs)
     let RhsDict hs = rqHeaders rs
-        headerLines = [ k <> ": " <> Text.concat (map partText v) | (k, v) <- sortOn fst (HM.toList hs) ]
+        headerLines = [ k <> ": " <> Text.concat (map partText v) | (k, v) <- sortOn fst hs ]
         varLines = case sqVars (rqSquares rs) of
-            Just (RequestSquareVars (RhsDict d)) | not (HM.null d) ->
-                "[Vars]" : [ k <> ": " <> Text.concat (map partText v) | (k, v) <- sortOn fst (HM.toList d) ]
+            Just (RequestSquareVars (RhsDict d)) | not (null d) ->
+                "[Vars]" : [ k <> ": " <> Text.concat (map partText v) | (k, v) <- sortOn fst d ]
             _ -> []
     Right $ Text.unlines $
         [ rqMethod rs <> " " <> url ]

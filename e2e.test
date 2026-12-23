@@ -26,3 +26,8 @@ $ hh200 examples/e2e/connection-refused.hhs >/dev/null 2>/dev/null
 $ hh200 --version
 > /^[0-9]+(\.[0-9]+)+( \([0-9a-f]{12}(, dirty)?\))?$/
 >= 0
+
+# 6. A non-ASCII argument reaches the server intact without a UTF-8 locale.
+$ LC_ALL=C hh200 -o - -C 'POST {{BASE}}/echo\n{ "s": "café" }' 2>/dev/null
+> /café/
+>= 0

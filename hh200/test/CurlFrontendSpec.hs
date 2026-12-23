@@ -203,16 +203,21 @@ lowered src = case parseCurlSnippet src of
     Right s -> either (\e -> assertFailure ("lowering: " ++ Text.unpack e) >> fail "unreachable") pure (lowerCurl s)
 
 headerOf :: String -> CallItem -> Maybe [BEL.Part]
-headerOf n ci = let RhsDict d = rqHeaders (ciRequestSpec ci) in HM.lookup (Text.pack n) d
+headerOf n ci = let RhsDict d = rqHeaders (ciRequestSpec ci) in lookup (Text.pack n) d
 
 varsOf :: CallItem -> HM.HashMap String [BEL.Part]
 varsOf ci = case sqVars (rqSquares (ciRequestSpec ci)) of
-    Just (RequestSquareVars (RhsDict d)) -> HM.fromList [ (Text.unpack k, v) | (k, v) <- HM.toList d ]
+    Just (RequestSquareVars (RhsDict d)) -> HM.fromList [ (Text.unpack k, v) | (k, v) <- d ]
     _ -> HM.empty
 
 lowerTests :: TestTree
 lowerTests = testGroup "lowering"
-    [ testCase "the Resend snippet lowers to [Vars] + a templated body" $ do
+    [ testCase "a repeated -H is sent twice, as curl does" $ do
+        (ci, _) <- lowered "curl -H 'X-T: a' -H 'X-T: b' http://x/\n"
+        let RhsDict hs = rqHeaders (ciRequestSpec ci)
+        assertEqual "X-T" [[BEL.R "a"], [BEL.R "b"]] [ v | ("X-T", v) <- hs ]
+
+    , testCase "the Resend snippet lowers to [Vars] + a templated body" $ do
         (ci, warnings) <- lowered (resendSnippet "https://api.resend.com/emails")
         let rs = ciRequestSpec ci
         assertEqual "method" "POST" (rqMethod rs)

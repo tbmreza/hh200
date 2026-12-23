@@ -6,7 +6,6 @@ module ScannerSpec where
 import Test.Tasty
 import Test.Tasty.HUnit
 import Control.Monad (void)
-import qualified Data.HashMap.Strict as HM
 import qualified BEL
 import Data.List (isInfixOf)
 import qualified Data.Text as Text
@@ -31,6 +30,7 @@ spec = testGroup "Scanner and Parser"
   , testScanner_templatedUrl
   , testScanner_itemNames
   , testScanner_textBody
+  , testScanner_silentMisreads
   ]
 
 -- | The script 'Hh.analyze' makes of a source; the test fails with its error otherwise.
@@ -107,7 +107,7 @@ testScanner_lrInvalid = testGroup "Lexer and Parser - Errors"
 assertResponseSquares :: Hh.ResponseSpec -> IO ()
 assertResponseSquares rs = case Hh.rpSquares rs of
     (Just (Hh.ResponseSquareCaptures (Hh.RhsDict caps)), Just (Hh.ResponseSquareAsserts asserts)) -> do
-        assertBool "Has captures" (not (HM.null caps))
+        assertBool "Has captures" (not (null caps))
         assertBool "Has asserts" (not (null asserts))
     _ -> assertFailure "Expected both Captures and Asserts response squares"
 
@@ -128,7 +128,7 @@ testScanner_lrRequestConfigs = testCase "lexer and parser for request configs" $
     rs <- Hh.ciRequestSpec <$> onlyItem "GET http://localhost\nAuthorization: Bearer token\n[Configs]\nretry: 3\n\n{ \"body\": \"here\" }\n"
     case Hh.sqConfigs (Hh.rqSquares rs) of
         Just (Hh.RequestSquareConfigs (Hh.RhsDict cfgs)) ->
-            assertBool "Has configs" (not (HM.null cfgs))
+            assertBool "Has configs" (not (null cfgs))
         _ -> assertFailure "Expected Configs request square"
     assertEqual "Payload correct" "{ \"body\": \"here\" }" (Hh.rqBody rs)
 
@@ -142,8 +142,8 @@ testScanner_vars = testGroup "[Vars] square"
       rs <- Hh.ciRequestSpec <$> onlyItem resendLike
       case Hh.sqVars (Hh.rqSquares rs) of
           Just (Hh.RequestSquareVars (Hh.RhsDict d)) -> do
-              assertEqual "names" ["IMG", "KIND"] (sortText (HM.keys d))
-              assertEqual "IMG value" [BEL.R "base64-file,photo.png"] (HM.lookupDefault [] "IMG" d)
+              assertEqual "names" ["IMG", "KIND"] (sortText (map fst d))
+              assertEqual "IMG value" [BEL.R "base64-file,photo.png"] (concat (lookup "IMG" d))
           _ -> assertFailure "expected a Vars square"
       assertBool "body kept" (not (Text.null (Hh.rqBody rs)))
   , testCase "[Vars] sits beside other request squares" $ do
@@ -290,7 +290,7 @@ testScanner_textBody = testGroup "``` text body"
       rs <- Hh.ciRequestSpec <$> onlyItem "POST http://x/\nContent-Type: text/csv\n[Vars]\nN: 1\n```\na,b\n```\nHTTP 201\n"
       Hh.rqBody rs @?= "a,b\n"
       let Hh.RhsDict hs = Hh.rqHeaders rs
-      assertBool "Content-Type header" (HM.member "Content-Type" hs)
+      assertBool "Content-Type header" ("Content-Type" `elem` map fst hs)
 
   , testCase "the token spans the block, fences included" $ do
       tokens <- scanTokens "PUT http://x/\n```\na\n```\n"
@@ -326,5 +326,47 @@ testScanner_textBody = testGroup "``` text body"
   , testCase "a bare name on its own line is still a binding" $ do
       rs <- Hh.ciRequestSpec <$> onlyItem "GET http://x/\nX-Empty\nHTTP 200\n"
       let Hh.RhsDict hs = Hh.rqHeaders rs
-      assertBool "X-Empty header" (HM.member "X-Empty" hs)
+      assertBool "X-Empty header" ("X-Empty" `elem` map fst hs)
   ]
+
+-- | Input that used to parse as something other than what it says.
+testScanner_silentMisreads :: TestTree
+testScanner_silentMisreads = testGroup "refused or kept, not quietly misread"
+  [ testCase "double quotes are part of a header or query value" $ do
+      rs <- Hh.ciRequestSpec <$> onlyItem "GET http://x/\nIf-None-Match: \"abc\"\n[Query]\nq: \"exact phrase\"\n"
+      Hh.rqHeaders rs @?= Hh.RhsDict [("If-None-Match", [BEL.R "\"abc\""])]
+      case Hh.sqQuery (Hh.rqSquares rs) of
+          Just (Hh.RequestSquareQuery d) -> d @?= Hh.RhsDict [("q", [BEL.R "\"exact phrase\""])]
+          _ -> assertFailure "expected a Query square"
+
+  , testCase "double quotes around a [Vars] value still only delimit it" $ do
+      rs <- Hh.ciRequestSpec <$> onlyItem "GET http://x/\n[Vars]\nA: \" b \"\n"
+      case Hh.sqVars (Hh.rqSquares rs) of
+          Just (Hh.RequestSquareVars d) -> d @?= Hh.RhsDict [("A", [BEL.R " b "])]
+          _ -> assertFailure "expected a Vars square"
+
+  , testCase "a space in a URL is refused where the rest starts" $ do
+      (at, msg) <- diagnosticAt "GET http://x/items/a b\n"
+      at @?= Just (1, 22)
+      assertBool msg ("%20" `isInfixOf` msg)
+
+  , testCase "a status after the URL on one line still parses" $
+      void (parsed "GET http://x/ HTTP 200\n")
+
+  , testGroup "asserts that parse"
+      [ testCase a (void (parsed (assertScript a)))
+      | a <- [ "jsonpath \"$.id\" == 5", "jsonpath \"$.id\" <= -1.5e3", "(A + 1) * 2 != jsonpath \"$.n\" - 1"
+             , "header \"X-A\" exists", "header \"X-A\" not exists", "debug A", "A copy", " true"
+             , "jsonpath \"$.s\" == \"a \\\"b\\\" > c\"", "jsonpath \"$.id\" != null" ] ]
+
+  , testGroup "asserts that are refused"
+      [ testCase a $ do
+          (at, msg) <- diagnosticAt (assertScript a)
+          at @?= Just (4, 1)
+          assertBool msg ("bad assert" `isInfixOf` msg)
+      | a <- [ "jsonpath \"$.id\" > 100", "jsonpath \"$.id\" < 1", "jsonpath \"$.name\" contains \"z\""
+             , "jsonpath \"$.id\" exists", "A == 1 && A == 2", "header \"X-A\" == \"b\"", "jsnpath \"$.id\" == 6"
+             , "jsonpath $.id == 6", "A == {{B}}", "A ==", "(A == 1", "A == \"x", "header \"X\" exists == true", "" ] ]
+  ]
+  where
+    assertScript a = "GET http://x/\nHTTP 200\n[Asserts]\n>" ++ a ++ "\n"

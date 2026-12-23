@@ -27,6 +27,7 @@ source-repository head
 
 library
   exposed-modules:
+      Hh200.Asserts
       Hh200.Cli
       Hh200.Control
       Hh200.Curl
