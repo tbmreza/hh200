@@ -218,6 +218,101 @@ Both apply to `--curl` runs too. Runs started from the dashboard always verify a
 store. TLS 1.2 servers must support the Extended Main Secret extension (RFC 7627); older servers
 fail with `peer does not support Extended Main Secret`.
 
+## Instruction for coding agents
+Paste this into `AGENTS.md` or `CLAUDE.md` to have a coding agent use hh200 for its one-off API
+requests. It needs a build with `-o`, `--var` and the strict asserts of
+[#73](https://github.com/tbmreza/hh200/pull/73); `v0.1.0` has none of them. It is guidance, which an
+agent can forget. To enforce it, add a deny rule or hook for `curl` in the agent's settings, and
+leave a way through for the fallback cases below.
+
+`````md
+## HTTP requests from the shell: use hh200
+
+For one-off requests to an HTTP API, run `hh200` instead of curl, wget or a Python/Node one-liner.
+This is not about code you write, CI scripts, package managers, `git`, `gh` or your web-fetch tool.
+
+Write the request in a quoted heredoc, so the shell leaves `$`, quotes and apostrophes alone.
+Always pass `-o -`: it prints the last response body and keeps the request out of hh200's database.
+
+```sh
+# Headers, query, JSON body, accepted statuses: in this order
+hh200 -o - /dev/stdin <<'EOF'
+POST http://localhost:9999/items
+Accept: application/json
+[Query]
+dry_run: true
+{ "title": "don't forget", "qty": 2 }
+HTTP 200 201
+EOF
+
+# Form fields
+hh200 -o - /dev/stdin <<'EOF'
+POST http://localhost:9999/login
+[Form]
+user: ann
+pass: s3cret
+EOF
+
+# Any other one-line body goes between backticks
+hh200 -o - /dev/stdin <<'EOF'
+PUT http://localhost:9999/items/5/tags
+`["a", "b"]`
+EOF
+
+# Shell values: HH200_VAR_NAME for secrets, --var for the rest; both are {{NAME}} in the script
+HH200_VAR_TOKEN="$TOKEN" hh200 -o - --var "ID=$ID" /dev/stdin <<'EOF'
+GET http://localhost:9999/items/{{ID}}
+Authorization: Bearer {{TOKEN}}
+EOF
+
+# Capture a value, use it in the next request, check the last response
+hh200 -o - /dev/stdin <<'EOF'
+POST http://localhost:9999/login
+{ "user": "ann" }
+HTTP 200
+[Captures]
+TOKEN: {{jsonpath "$.token"}}
+
+GET http://localhost:9999/items/5
+Authorization: Bearer {{TOKEN}}
+HTTP 200
+Content-Type: application/json
+[Asserts]
+>jsonpath "$.id" == 5
+>header "X-Request-Id" not exists
+{ "name": "milk" }
+EOF
+```
+
+- Exit 0 means every request passed its checks. On any failure: exit 1 and no body.
+- Only status 200 passes unless an `HTTP` line lists others: `HTTP 200 201 404`. For a request that
+  creates or changes data, list every success status you expect.
+- A failure can come after the server acted. Before repeating a request that changes data, check
+  whether it took effect.
+- To see an error body, list its status, or repeat a read-only request with `HH200_DEBUG=1`. Debug
+  output shows tokens in full and cuts the body at 1,000 characters.
+- `$NAME` in the script is plain text. Use `{{NAME}}`, and make sure the variable isn't empty.
+- `{{NAME}}` from `--var` is a string: `{ "n": {{N}} }` sends `"5"`. Write a number in the script.
+- `[Captures]` and `[Asserts]` need an `HTTP` line above them. Asserts take `==`, `!=`, `<=`, `>=`,
+  `header "X" exists` and `header "X" not exists`. To check a header's value, write `Name: value`
+  right after the `HTTP` line. A final `{ ... }` must be contained in the response JSON.
+- This is not Hurl: write `HTTP 200`, not `HTTP/1.1 200` or `HTTP *`, and `{{ }}` around captures.
+- URLs start with `http://`, `https://` or a `{{NAME}}` that does. Write a space as `%20`.
+- `[Query]` and `[Form]` names can't contain `.` or `[ ]`, or be a word like `options` or `Form`.
+  Put them in the URL, or in a backtick body with
+  `Content-Type: application/x-www-form-urlencoded`, percent-encoded.
+
+Use curl instead, and say why, when:
+
+- hh200 isn't installed or won't start there (a container, CI, an ssh host)
+- you need to see response headers, or a redirect itself (hh200 always follows them)
+- the response streams (SSE), or takes over 30 seconds to start
+- the body needs a literal `{{`
+- the script still doesn't parse after one fix; show the script, without secrets, and the error
+
+A failed check or an unexpected status is a result to report, not a reason to switch to curl.
+`````
+
 ## See also
 
 <details>
