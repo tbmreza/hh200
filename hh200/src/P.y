@@ -6,11 +6,11 @@ module P where
 import           Data.List (intercalate, isPrefixOf, tails)
 import           Data.Maybe (fromMaybe)
 import qualified Data.Text as Text
-import qualified Data.HashMap.Strict as HM
 import           Control.Monad.Trans.Except (ExceptT, throwE)
 import           Network.HTTP.Types.Status (Status, mkStatus)
 
 import qualified BEL
+import           Hh200.Asserts (checkAssert)
 import           Hh200.Types
 import           L (AlexPosn (..), Token (..))
 
@@ -62,7 +62,7 @@ import           L (AlexPosn (..), Token (..))
     rhs         { RHS _ $$ }
 
 
-    line        { LINE _ $$ }
+    line        { LINE _ _ }
 
 
 %monad { E } { thenE } { returnE }
@@ -103,7 +103,7 @@ request : method url crlf opt_bindings opt_sqrs opt_body crlf { mkRequest $1 $2 
 
 opt_bindings :: { Maybe RhsDict }
 opt_bindings : {- empty -} { Nothing }
-             | bindings    { Just $1 }
+             | bindings    { Just (verbatim $1) }
 
 opt_sqrs :: { RequestSquares }
 opt_sqrs : {- empty -}  { rqSquaresNothing }
@@ -119,13 +119,13 @@ request_sqrs : request_sqrs request_sqr crlf { setRequestSquare $2 $1 }
              | request_sqr crlf              { setRequestSquare $1 rqSquaresNothing }
 
 request_sqr :: { RequestSquare }
-request_sqr : "[" "Configs" "]" crlf bindings           { RequestSquareConfigs $5 }
-            | "[" "Query" "]" crlf bindings             { RequestSquareQuery $5 }
-            | "[" "FormParams" "]" crlf bindings        { RequestSquareForm $5 }
-            | "[" "Form" "]" crlf bindings              { RequestSquareForm $5 }
-            | "[" "MultipartFormData" "]" crlf bindings { RequestSquareMultipart $5 }
-            | "[" "Cookies" "]" crlf bindings           { RequestSquareCookies $5 }
-            | "[" "Vars" "]" crlf bindings              { RequestSquareVars $5 }
+request_sqr : "[" "Configs" "]" crlf bindings           { RequestSquareConfigs (unquoted $5) }
+            | "[" "Query" "]" crlf bindings             { RequestSquareQuery (verbatim $5) }
+            | "[" "FormParams" "]" crlf bindings        { RequestSquareForm (verbatim $5) }
+            | "[" "Form" "]" crlf bindings              { RequestSquareForm (verbatim $5) }
+            | "[" "MultipartFormData" "]" crlf bindings { RequestSquareMultipart (verbatim $5) }
+            | "[" "Cookies" "]" crlf bindings           { RequestSquareCookies (verbatim $5) }
+            | "[" "Vars" "]" crlf bindings              { RequestSquareVars (unquoted $5) }
 
 url :: { LexedUrl }
 url : url_proto { if hasBalancedMustache $1 then
@@ -137,10 +137,14 @@ response :: { ResponseSpec }
 response : response_parts crlf { mkResponse $1 }
 
 response_parts :: { ([Status], Maybe RhsDict, (Maybe ResponseSquare, Maybe ResponseSquare), Maybe String) }
-response_parts : "HTTP" response_codes crlf opt_bindings opt_rsqrs opt_body { (map statusFrom $2, $4, $5, $6) }
-               | bindings opt_rsqrs opt_body                              { ([], Just $1, $2, $3) }
+response_parts : "HTTP" response_codes crlf opt_expected opt_rsqrs opt_body { (map statusFrom $2, $4, $5, $6) }
+               | bindings opt_rsqrs opt_body                              { ([], Just (unquoted $1), $2, $3) }
                | response_sqrs opt_body                                   { ([], Nothing, $1, $2) }
                | braced                                                   { ([], Nothing, rpSquaresNothing, Just $1) }
+
+opt_expected :: { Maybe RhsDict }
+opt_expected : {- empty -} { Nothing }
+             | bindings    { Just (unquoted $1) }
 
 opt_rsqrs :: { (Maybe ResponseSquare, Maybe ResponseSquare) }
 opt_rsqrs : {- empty -}   { rpSquaresNothing }
@@ -151,14 +155,14 @@ response_sqrs : response_sqrs response_sqr crlf { setResponseSquare $2 $1 }
               | response_sqr crlf               { initResponseSquare $1 }
 
 response_sqr :: { ResponseSquare }
-response_sqr : "[" "Captures" "]" crlf bindings { ResponseSquareCaptures $5 }
-             | response_asserts                 { ResponseSquareAsserts (map Text.pack $1) }
+response_sqr : "[" "Captures" "]" crlf bindings { ResponseSquareCaptures (unquoted $5) }
+             | response_asserts                 {% checkAsserts $1 `thenE` \ls -> returnE (ResponseSquareAsserts ls) }
 
-response_asserts :: { [String] }
+response_asserts :: { [Token] }
 response_asserts : "[" "Asserts" "]" crlf expr_lines { $5 }
                  | "[" "Asserts" "]" crlf            { [] }
 
-expr_lines :: { [String] }
+expr_lines :: { [Token] }
 expr_lines : line crlf            { [$1] }
            | expr_lines line crlf { ($1 ++ [$2]) }
 
@@ -166,17 +170,17 @@ response_codes :: { [Int] }
 response_codes : d                { [read $1] }
                | response_codes d { $1 ++ [read $2] }
 
-bindings :: { RhsDict }
-bindings : binding          { RhsDict (HM.fromList [$1]) }
-         | bindings binding { let (RhsDict acc) = $1 in
-                              RhsDict (HM.insertWith (flip (++)) (fst $2) (snd $2) acc) }
+-- The raw values, for 'verbatim' or 'unquoted'.
+bindings :: { [(String, String)] }
+bindings : binding          { [$1] }
+         | bindings binding { $1 ++ [$2] }
 
-binding :: { Binding }
+binding :: { (String, String) }
 -- A bare name ends its line, so a text line such as @data on stdin@ is a parse
 -- error rather than three empty headers.
-binding : identifier newline crlf { (Text.pack $1, []) }
-        | identifier s crlf   { (Text.pack $1, [BEL.R (Text.pack (trimQuotes (quotedText $2)))]) }
-        | identifier rhs crlf { (Text.pack $1, BEL.partitions (Text.pack (stripRhs $2))) }
+binding : identifier newline crlf { ($1, "") }
+        | identifier s crlf   { ($1, trimQuotes (quotedText $2)) }
+        | identifier rhs crlf { ($1, stripRhs $2) }
 
 crlf :: { () }
 crlf : {- empty -}  { }
@@ -220,6 +224,17 @@ checkItemNames = go []
             failE ("line " ++ show l ++ ", column " ++ show c ++ ": " ++ msg) [t]
         _ -> failE msg [t]
 
+-- | Refuse an assert line BEL would quietly misread, at its position.
+checkAsserts :: [Token] -> E [Text.Text]
+checkAsserts = mapM check
+  where
+    check t = case t of
+        LINE (AlexPn _ l c) s -> case checkAssert (Text.pack s) of
+            Right _ -> returnE (Text.pack s)
+            Left msg -> failE ("line " ++ show l ++ ", column " ++ show c ++ ": bad assert `>"
+                               ++ s ++ "`: " ++ Text.unpack msg) [t]
+        _ -> failE "expected an assert line" [t]
+
 setResponseSquare sq (a, c) = case sq of
     ResponseSquareCaptures _ -> (Just sq, c)
     ResponseSquareAsserts _ ->  (a,       Just sq)
@@ -247,7 +262,7 @@ mkRequest method url mHeaders squares mBody =
     RequestSpec
         { rqMethod = Text.pack method
         , rqUrl = url
-        , rqHeaders = fromMaybe (RhsDict HM.empty) mHeaders
+        , rqHeaders = fromMaybe mtRhsDict mHeaders
         , rqSquares = squares
         , rqBody = maybe "" Text.pack mBody
         }
@@ -256,15 +271,24 @@ mkResponse :: ([Status], Maybe RhsDict, (Maybe ResponseSquare, Maybe ResponseSqu
 mkResponse (statuses, mHeaders, squares, mBody) =
     ResponseSpec
         { rpStatuses = statuses
-        , rpResponseHeaders = fromMaybe (RhsDict HM.empty) mHeaders
+        , rpResponseHeaders = fromMaybe mtRhsDict mHeaders
         , rpSquares = squares
         , rpBody = maybe "" Text.pack mBody
         }
 
--- Strip a leading ':' plus surrounding whitespace, then optional surrounding
--- double quotes, leaving the bare header/field value.
+-- | Bindings that go on the wire (request headers, query, form, cookies), where double
+-- quotes are part of the value: @If-None-Match: "abc"@.
+verbatim :: [(String, String)] -> RhsDict
+verbatim bs = RhsDict [ (Text.pack k, BEL.partitions (Text.pack v)) | (k, v) <- bs ]
+
+-- | Bindings that stay in the script (@[Vars]@, @[Captures]@, @[Configs]@,
+-- expected response headers), where one pair of surrounding double quotes only delimits it.
+unquoted :: [(String, String)] -> RhsDict
+unquoted bs = verbatim [ (k, trimQuotes v) | (k, v) <- bs ]
+
+-- Strip a leading ':' plus surrounding whitespace.
 stripRhs :: String -> String
-stripRhs = trimQuotes . reverse . dropWhile (== ' ') . reverse . dropWhile (\c -> c == ':' || c == ' ')
+stripRhs = reverse . dropWhile (== ' ') . reverse . dropWhile (\c -> c == ':' || c == ' ')
 
 parseError :: [Token] -> E a
 parseError tokens = failE ("Parse error on tokens:\n" ++ prettyTokens tokens) tokens

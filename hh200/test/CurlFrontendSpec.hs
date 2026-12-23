@@ -203,11 +203,11 @@ lowered src = case parseCurlSnippet src of
     Right s -> either (\e -> assertFailure ("lowering: " ++ Text.unpack e) >> fail "unreachable") pure (lowerCurl s)
 
 headerOf :: String -> CallItem -> Maybe [BEL.Part]
-headerOf n ci = let RhsDict d = rqHeaders (ciRequestSpec ci) in HM.lookup (Text.pack n) d
+headerOf n ci = let RhsDict d = rqHeaders (ciRequestSpec ci) in lookup (Text.pack n) d
 
 varsOf :: CallItem -> HM.HashMap String [BEL.Part]
 varsOf ci = case sqVars (rqSquares (ciRequestSpec ci)) of
-    Just (RequestSquareVars (RhsDict d)) -> HM.fromList [ (Text.unpack k, v) | (k, v) <- HM.toList d ]
+    Just (RequestSquareVars (RhsDict d)) -> HM.fromList [ (Text.unpack k, v) | (k, v) <- d ]
     _ -> HM.empty
 
 lowerTests :: TestTree

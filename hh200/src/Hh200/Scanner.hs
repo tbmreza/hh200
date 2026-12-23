@@ -230,11 +230,22 @@ hover input pos =
 -- the raw @(message, tokens)@ on failure. Shared core of 'analyze',
 -- 'readScript', and 'parseWithDiagnostics'.
 parseTokens :: [Token] -> IO (Either (String, [Token]) Script)
+parseTokens tokens | Just e <- textAfterUrl tokens = pure (Left e)
 parseTokens tokens = do
     res <- runExceptT (parse tokens)
     pure $ case res of
         Left e -> Left e
         Right s -> Right (s { index = buildIndex tokens })
+
+-- | The grammar lets headers start on the URL's line, so a URL with a space,
+-- @GET http://x/a b@, would read as @http://x/a@ and an empty header @b@.
+textAfterUrl :: [Token] -> Maybe (String, [Token])
+textAfterUrl (URL _ _ : t@(IDENTIFIER (AlexPn _ l c) s) : _) = Just
+    ( "line " ++ show l ++ ", column " ++ show c ++ ": unexpected \"" ++ s
+      ++ "\" after the URL; write a space in a URL as %20, and headers on their own lines"
+    , [t] )
+textAfterUrl (_ : ts) = textAfterUrl ts
+textAfterUrl [] = Nothing
 
 -- | Lex and parse, returning structured diagnostics (first failure) or the
 -- parsed 'Script'. This is the single entry point for diagnostics consumers.

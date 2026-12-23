@@ -84,12 +84,15 @@ newtype Snippet = Snippet L8.ByteString
 snippet :: Text -> Snippet
 snippet = Snippet . L8.fromStrict . TE.encodeUtf8
 
+-- | @Name: value@ lines in source order. A name may repeat: a repeated query
+-- parameter, form field or header is sent as often as it is written.
+--
 -- Cookie is a native concept in BEL.
-newtype RhsDict = RhsDict (HM.HashMap Text [BEL.Part])
+newtype RhsDict = RhsDict [(Text, [BEL.Part])]
     deriving (Show, Eq)
 
 mtRhsDict :: RhsDict
-mtRhsDict = RhsDict HM.empty
+mtRhsDict = RhsDict []
 
 mtHM :: HM.HashMap k v
 mtHM = HM.empty
@@ -178,7 +181,7 @@ mkCallItem = CallItem
     { rqMethod = "GET"
     , rqSquares = rqSquaresNothing
     , rqUrl = LexedUrlFull "http://localhost:9999/echo"
-    , rqHeaders = RhsDict HM.empty
+    , rqHeaders = mtRhsDict
     , rqBody = ""
     }
   , ciResponseSpec = Nothing
@@ -344,7 +347,7 @@ present cg =
        <> (showResponse $ ciResponseSpec cg) <> "\n"
 
 showHeaders :: RhsDict -> Text
-showHeaders (RhsDict hm) = Text.concat $ map fmt $ sortBy (compare `on` fst) $ HM.toList hm
+showHeaders (RhsDict hs) = Text.concat $ map fmt $ sortBy (compare `on` fst) hs
     where
     fmt (k, v) = Text.cons '\n' k <> ": " <> Text.unwords (map showPart v)
 
@@ -362,11 +365,11 @@ redactedValue :: Text
 redactedValue = "[REDACTED]"
 
 redactRhsDict :: RhsDict -> RhsDict
-redactRhsDict (RhsDict hm) = RhsDict (HM.mapWithKey redact hm)
+redactRhsDict (RhsDict hs) = RhsDict (map redact hs)
   where
-    redact k v
-        | isSensitiveHeader k = [BEL.R redactedValue]
-        | otherwise           = v
+    redact (k, v)
+        | isSensitiveHeader k = (k, [BEL.R redactedValue])
+        | otherwise           = (k, v)
 
 showPart :: BEL.Part -> Text
 showPart (BEL.R t) = t

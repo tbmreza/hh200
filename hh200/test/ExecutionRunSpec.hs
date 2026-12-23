@@ -46,6 +46,7 @@ import           System.Directory (createDirectoryIfMissing, removeDirectoryRecu
 import           System.FilePath ((</>))
 import           Hh200.Scanner (analyze, replaceStr)
 import qualified Data.Text as Text
+import qualified Data.Text.Lazy as LText
 import           Hh200.Types (Script, Snippet (..), snippet, newEnv)
 
 data Outcome = Ok | AssertFail | HttpErr | InputErr | Other String
@@ -62,6 +63,21 @@ fixtureApp = do
         S.status status418
         S.text "short and stout"
     S.get "/empty" $ S.raw ""
+    S.get "/cookies" $ do
+        S.addHeader "Set-Cookie" "a=1"
+        S.addHeader "Set-Cookie" "b=2"
+        S.text "ok"
+    S.get "/etag" $ S.setHeader "ETag" "\"abc\"" >> S.text "ok"
+    S.get "/to-self" $ S.redirect "/seen"
+    S.get "/to-localhost" $ do
+        host <- S.header "Host"
+        let port = maybe "" (LText.takeWhileEnd (/= ':')) host
+        S.redirect ("http://localhost:" <> port <> "/seen")
+    S.get "/seen" $ do
+        auth <- S.header "Authorization"
+        key <- S.header "X-Api-Key"
+        t <- S.header "X-T"
+        S.json (object ["authorization" .= auth, "apiKey" .= key, "t" .= t])
     S.get "/unicode" $ S.json (object ["u" .= unicodeText])
     S.get "/tricky" $ S.json (object ["t" .= trickyText])
     -- Echoes what the request carried, so scripts can assert on it with the
@@ -416,6 +432,24 @@ phase1Tests = testGroup "phase 1: [Vars], files, external variables"
   , expectIn AssertFail "a captured number doesn't equal its text" inputsAt $
       "GET http://127.0.0.1:PORT/json\nHTTP 200\n[Captures]\nA: {{jsonpath \"$.a\"}}\n\n"
       ++ "GET http://127.0.0.1:PORT/json\nHTTP 200\n[Asserts]\n>A == \"1\"\n"
+  , expectIn InputErr "a name in [Asserts] that nothing binds is refused before sending" inputsAt
+      "GET http://127.0.0.1:1/json\nHTTP 200\n[Asserts]\n>jsonpath \"$.a\" != MISSPELLED\n"
+  , expectIn Ok "[Asserts] can use null and the item's own captures" inputsAt
+      "GET http://127.0.0.1:PORT/json\nHTTP 200\n[Captures]\nA: {{jsonpath \"$.a\"}}\n[Asserts]\n>A != null\n"
+  , expectIn AssertFail "an assert whose value isn't true fails" inputsAt
+      "GET http://127.0.0.1:PORT/json\nHTTP 200\n[Asserts]\n>jsonpath \"$.missing\"\n"
+  , expectIn Ok "a debug line passes whatever its value" inputsAt
+      "GET http://127.0.0.1:PORT/json\nHTTP 200\n[Asserts]\n>debug jsonpath \"$.missing\"\n"
+  , expectIn Ok "an expected header may match any of the response's repeated headers" inputsAt
+      "GET http://127.0.0.1:PORT/cookies\nHTTP 200\nSet-Cookie: a=1\nSet-Cookie: b=2\n"
+  , expectIn Ok "an expected header that is itself quoted takes a second pair of quotes" inputsAt
+      "GET http://127.0.0.1:PORT/etag\nHTTP 200\nETag: \"\"abc\"\"\n"
+  , expectIn AssertFail "an expected header that no repeated header matches fails" inputsAt
+      "GET http://127.0.0.1:PORT/cookies\nHTTP 200\nSet-Cookie: a=1\nSet-Cookie: b=3\n"
+  , expectIn Ok "a redirect to another host drops credentials and keeps other headers" inputsAt
+      "GET http://127.0.0.1:PORT/to-localhost\nAuthorization: Bearer s\nX-Api-Key: s\nX-T: t\nHTTP 200\n{\"authorization\": null, \"apiKey\": null, \"t\": \"t\"}\n"
+  , expectIn Ok "a redirect on the same host keeps credentials" inputsAt
+      "GET http://127.0.0.1:PORT/to-self\nAuthorization: Bearer s\nHTTP 200\n{\"authorization\": \"Bearer s\"}\n"
   , expectIn Ok "a [Vars] entry that is one template keeps a captured number's type" inputsAt $
       "GET http://127.0.0.1:PORT/json\nHTTP 200\n[Captures]\nA: {{jsonpath \"$.a\"}}\n\n"
       ++ "GET http://127.0.0.1:PORT/json\n[Vars]\nM: {{A}}\nHTTP 200\n[Asserts]\n>jsonpath \"$.a\" == M\n"

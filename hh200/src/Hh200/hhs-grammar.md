@@ -17,7 +17,19 @@ response  := ["HTTP" codes newline] [headers] [squares] [body] newline
   template must render to the start of a URL, scheme included. Without a
   method, a line starting with `{` is a body.
 - `codes` is a list of expected status codes; default `200`.
-- `headers` are `Key: value` lines.
+- `url` ends at the first space: write one as `%20`. `[Query]` entries are added
+  to a query the URL already has.
+- `headers` are `Key: value` lines. A repeated name in the headers, `[Query]`,
+  `[Form]` or `[MultipartFormData]` is sent once per line, in order. Double
+  quotes are part of the value (`If-None-Match: "abc"`), except around a
+  `[Vars]`, `[Captures]` or `[Configs]` value or an expected response header,
+  where one pair only delimits it (expect a quoted one with `ETag: ""abc""`). A
+  name repeated in `[Vars]` or `[Captures]` takes its last value.
+- A response `body` is a subset of the JSON to expect; `null` matches only
+  `null`.
+- Redirects are followed. One to another host goes without `Authorization`,
+  `Cookie` and the other credential headers (names ending in `api-key`,
+  `-token`, `-secret`).
 - `body` is a JSON `{ ... }` object, or text: see [Text bodies](#text-bodies).
 - Request `squares`: `[Configs] [Query] [Form]|[FormParams]
   [MultipartFormData] [Cookies] [Vars]`.
@@ -164,8 +176,15 @@ Special: `header "X" exists`, `header "X" not exists`.
 
 ### Literals
 
-numbers, `"strings"`, `true`, `false`, identifiers. (`null`, JSON arrays,
+numbers, `"strings"`, `true`, `false`, `null`, identifiers. (JSON arrays
 and objects are values produced by `jsonpath` and captures, not literals.)
+
+### Asserts
+
+An `[Asserts]` line is `>` and one expression, and passes only if its value is
+`true` (or, for a line ending in `copy`, isn't `false`). A line that isn't one
+whole expression, such as `>jsonpath "$.id" > 100`, is a parse error. A name
+that nothing binds stops the item before it is sent, like a `{{NAME}}`.
 
 ### Built-ins
 

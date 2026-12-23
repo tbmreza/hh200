@@ -18,7 +18,8 @@ import           Options.Applicative
 import           Control.Monad (forM_, void, when)
 import           System.Posix.Signals (installHandler, sigINT, Handler(CatchOnce))
 import           System.Exit (exitWith, ExitCode(ExitFailure))
-import           System.IO (BufferMode (..), hPutStrLn, hSetBinaryMode, hSetBuffering, stderr, stdout)
+import           GHC.IO.Encoding (mkTextEncoding, setFileSystemEncoding, setLocaleEncoding)
+import           System.IO (BufferMode (..), hPutStrLn, hSetBinaryMode, hSetBuffering, hSetEncoding, stderr, stdin, stdout, utf8)
 import qualified System.IO (hFlush)
 import           System.Directory (getCurrentDirectory, doesFileExist)
 import           System.Environment (getEnvironment)
@@ -89,6 +90,12 @@ data AnalyzeOptions = AnalyzeOptions
 
 cli :: IO ()
 cli = do
+    -- Scripts, arguments and variables are UTF-8 whatever the locale. Under
+    -- LANG=C (containers, CI) a non-ASCII argument would be sent corrupted.
+    -- ROUNDTRIP keeps file names that aren't UTF-8 usable.
+    setLocaleEncoding utf8
+    mkTextEncoding "UTF-8//ROUNDTRIP" >>= setFileSystemEncoding
+    mapM_ (`hSetEncoding` utf8) [stdin, stdout, stderr]
     -- Unbuffered (the default), stderr writes a character at a time, which
     -- is slow when thousands of VUs report errors (see 'reportError').
     hSetBuffering stderr LineBuffering

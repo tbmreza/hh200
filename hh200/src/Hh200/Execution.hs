@@ -82,6 +82,8 @@ import qualified Network.HTTP.Client as HC ( method
                                            , Response
                                            , parseRequest
                                            , requestBody
+                                           , shouldStripHeaderOnRedirect
+                                           , shouldStripHeaderOnRedirectIfOnDifferentHostOnly
                                            , RequestBody (RequestBodyBS, RequestBodyLBS, RequestBodyBuilder, RequestBodyStream)
                                            , streamFile
                                            )
@@ -94,6 +96,7 @@ import           Network.HTTP.Simple (setRequestBody, setRequestBodyJSON)
 import qualified Network.HTTP.Client.Internal as HI
 
 import qualified BEL
+import           Hh200.Asserts (assertHolds, checkAssert)
 import qualified Hh200.Http as Http
 import qualified Network.HTTP.Client as HCE (HttpException (..), HttpExceptionContent (..))
 import           Control.Exception        (displayException, fromException)
@@ -186,14 +189,14 @@ jsonSubset a b =
 -- | @isSubset x y@ — is @x@ structurally contained within @y@?
 --
 -- Rules:
---   Null     ⊆  anything
+--   Null     ⊆  null only
 --   Scalar   ⊆  same scalar
 --   Array a  ⊆  Array b  iff every element of a has a match in b (multiset-style)
 --   Object a ⊆  Object b iff every key in a exists in b with a subset value
 --   mixed types → False
 isSubset :: Aeson.Value -> Aeson.Value -> Bool
-isSubset Aeson.Null _ = True
-isSubset _ Aeson.Null = False  -- nothing is subset of Null
+isSubset Aeson.Null b = b == Aeson.Null
+isSubset _ Aeson.Null = False  -- nothing else is subset of Null
 
 -- Scalar subset relation is eq check.
 isSubset (Aeson.Bool x)   (Aeson.Bool y)   = x == y
@@ -231,7 +234,7 @@ objectSubset as_ bs_ =
 expectHeadersOrMt :: CallItem -> RhsDict
 expectHeadersOrMt ci =
     case ciResponseSpec ci of
-        Nothing -> RhsDict HM.empty
+        Nothing -> mtRhsDict
         Just rs -> rpResponseHeaders rs
 
 -- Procedure "may" fail early, "reads" an execution context,
@@ -340,7 +343,9 @@ buildRequest mcc env CallItem { ciRequestSpec = RequestSpec { rqMethod
     eUrl <- renderRqUrl
 
     initReq :: HI.Request <- HC.parseRequest (Text.unpack eUrl)
-    let req = initReq { HC.method = TE.encodeUtf8 rqMethod }
+    let req = initReq { HC.method = TE.encodeUtf8 rqMethod
+                      , HC.shouldStripHeaderOnRedirect = isSensitiveHeader . TE.decodeUtf8With lenientDecode . CaseInsensitive.original
+                      }
 
     renderedForm <- renderRequestForm env formSq
     renderedCookies <- renderRequestCookies env cookiesSq
@@ -349,14 +354,23 @@ buildRequest mcc env CallItem { ciRequestSpec = RequestSpec { rqMethod
             Nothing -> eHeaders
             Just cc -> (CaseInsensitive.mk "x-hh-vu", TE.encodeUtf8 $ courierName cc) : eHeaders
 
-    case multipartSq of
+    built <- case multipartSq of
         Just (RequestSquareMultipart (RhsDict d)) -> handleMultipart req d allHeaders
         _                                         -> handleBody req renderedForm allHeaders
+    pure (keepCredentialsOnHost built)
 
     where
-    handleMultipart :: HI.Request -> HM.HashMap Text [BEL.Part] -> [(HeaderName, BS.ByteString)] -> IO HI.Request
+    -- A redirect to another host must not carry credentials along; one to the
+    -- same host keeps them. On a same-host redirect http-client also drops
+    -- repeated headers in this mode, so it is on only with a credential to keep.
+    keepCredentialsOnHost :: HI.Request -> HI.Request
+    keepCredentialsOnHost r = r
+        { HC.shouldStripHeaderOnRedirectIfOnDifferentHostOnly =
+            any (HC.shouldStripHeaderOnRedirect r . fst) (HC.requestHeaders r) }
+
+    handleMultipart :: HI.Request -> [(Text, [BEL.Part])] -> [(HeaderName, BS.ByteString)] -> IO HI.Request
     handleMultipart req d hs = do
-        bodyParts <- for (HM.toList d) $ \ (fieldName, parts) -> do
+        bodyParts <- for d $ \ (fieldName, parts) -> do
             rendered <- BEL.render env (Aeson.String "") parts
             let bsValue = case rendered of
                     Aeson.String t -> TE.encodeUtf8 t
@@ -405,9 +419,7 @@ buildRequest mcc env CallItem { ciRequestSpec = RequestSpec { rqMethod
         renderRequestUrlHelper rqUrl renderedQuery
 
     renderRequestUrlHelper :: LexedUrl -> Text -> IO Text
-    renderRequestUrlHelper (LexedUrlFull s) renderedQuery = pure $ case renderedQuery of
-        "" -> s
-        qs -> s <> "?" <> qs
+    renderRequestUrlHelper (LexedUrlFull s) renderedQuery = pure (withQuery s renderedQuery)
     renderRequestUrlHelper (LexedUrlSegments urlParts) renderedQuery = do
         renderedUrlParts <- forM urlParts $ \part -> do
             rendered <- BEL.render env (Aeson.String "") [part]
@@ -416,13 +428,18 @@ buildRequest mcc env CallItem { ciRequestSpec = RequestSpec { rqMethod
                 v -> jsonText v
         -- The parts are the template's literal and {{ }} pieces in order, not
         -- path segments, so they join with nothing.
-        let fullUrl = Text.concat renderedUrlParts
-        pure $ case renderedQuery of
-            "" -> fullUrl
-            qs -> fullUrl <> "?" <> qs
+        pure (withQuery (Text.concat renderedUrlParts) renderedQuery)
+
+    -- Add [Query] to a URL that may already have a query of its own.
+    withQuery :: Text -> Text -> Text
+    withQuery url qs
+        | Text.null qs = url
+        | not ("?" `Text.isInfixOf` url) = url <> "?" <> qs
+        | Text.takeEnd 1 url `elem` ["?", "&"] = url <> qs
+        | otherwise = url <> "&" <> qs
 
     renderRqHeaders :: IO [(HeaderName, BS.ByteString)]
-    renderRqHeaders = for (HM.toList dHeaders)
+    renderRqHeaders = for dHeaders
         (\ (k, v :: [BEL.Part]) -> do
             e <- renderOrEmpty env v
             pure (asHeaderName k, TE.encodeUtf8 e))
@@ -506,17 +523,10 @@ courseFrom mcc x = do
             renderedHeaders <- renderHeadersMap env' (expectHeadersOrMt ci)
 
             let completeCheckedHeaders =
-                    case length renderedHeaders of
-                        -- Nothing to collect.
-                        0 -> True
-                        -- Default: assert subset of actual response headers.
-                        _ ->
-                            let gotRespHeaders =
-                                    HM.fromList (HC.responseHeaders gotResp) in
-
-                            HM.isSubmapOfBy (\ a b -> (asBS a) == b)
-                                            renderedHeaders
-                                            gotRespHeaders
+                    -- Assert subset of actual response headers. A response
+                    -- may repeat a header (Set-Cookie): any one may match.
+                    all (\ (k, v) -> (k, asBS v) `elem` HC.responseHeaders gotResp)
+                        renderedHeaders
 
             -------------------------------------------------------------------
             -- Check response body. Can contain BEL parts.
@@ -541,13 +551,14 @@ courseFrom mcc x = do
             -- Collect [Asserts] expressions checks.
             --
             -- BEL evaluates all lines at once (for desired effect of visible
-            -- BEL prints), but single False indicates for the whole [Asserts]
-            -- block to be failing.
+            -- BEL prints), but a single line that isn't true fails the whole
+            -- [Asserts] block.
             -------------------------------------------------------------------
-            expressions <- BEL.mapEval env' (specAssertionsOrMt ci)
-            let aesonValues = map BEL.finalValue expressions
+            let assertLines = specAssertionsOrMt ci
+            expressions <- BEL.mapEval env' assertLines
+            let assertsHold = and (zipWith assertHolds assertLines (map BEL.finalValue expressions))
 
-            pure $ and [ Aeson.Bool False `notElem` aesonValues
+            pure $ and [ assertsHold
                        , completeCheckedHeaders
                        , completeCheckedJsonBody
                        ]
@@ -557,8 +568,8 @@ courseFrom mcc x = do
     upsertCaptures env' ci = do
         let RhsDict c = specCapturesOrMt ci
 
-        ext <- foldlWithKeyM'
-            (\ acc bK (bV :: [BEL.Part]) -> do
+        ext <- foldM
+            (\ acc (bK, bV :: [BEL.Part]) -> do
                 v <- renderKeepingType acc bV
                 pure (acc { BEL.bindings = HM.insert bK v (BEL.bindings acc) }))
             env'
@@ -591,9 +602,9 @@ prepareCallItem reporter policy env ci = do
     reportDebug reporter ("external vars: " <> summarizeBindings (BEL.bindings env))
     let varsDict = case sqVars (rqSquares (ciRequestSpec ci)) of
             Just (RequestSquareVars (RhsDict d)) -> d
-            _ -> HM.empty
-        unboundInVars = unboundIn env (concat (HM.elems varsDict))
-    results <- for (HM.toList varsDict) $ \(name, parts) -> do
+            _ -> []
+        unboundInVars = unboundIn env (concatMap snd varsDict)
+    results <- for varsDict $ \(name, parts) -> do
         rendered <- renderKeepingType env parts
         value <- case rendered of
             Aeson.String t -> readVarValue policy t
@@ -601,7 +612,7 @@ prepareCallItem reporter policy env ci = do
         pure $ either (\e -> Left ("[Vars] " <> name <> ": " <> e)) (\v -> Right (name, v)) value
     let (errs, bound) = partitionEithers results
         env' = env { BEL.bindings = HM.union (HM.fromList bound) (BEL.bindings env) }
-        unbound = unboundInVars ++ unboundNames env' ci
+        unbound = unboundInVars ++ unboundNames env' ci ++ unboundInAsserts env' ci
     reportDebug reporter ("after [Vars]: " <> summarizeBindings (BEL.bindings env'))
     pure $ case (errs, unbound) of
         (e : _, _) -> Left e
@@ -636,13 +647,27 @@ unboundNames env CallItem { ciRequestSpec = rs } =
         RequestSquareCookies d -> d
         RequestSquareConfigs d -> d
         RequestSquareVars d -> d
-    dictParts (RhsDict d) = concat (HM.elems d)
+    dictParts (RhsDict d) = concatMap snd d
     bodyParts = map BEL.L (templates (rqBody rs))
     templates t = case Text.breakOn "{{" t of
         (_, rest) | Text.null rest -> []
         (_, rest) -> case Text.breakOn "}}" (Text.drop 2 rest) of
             (_, close) | Text.null close -> []
             (expr, close) -> expr : templates (Text.drop 2 close)
+
+-- | Names in @[Asserts]@ lines that neither the env nor the item's own
+-- @[Captures]@ bind. BEL reads such a name as @null@, so a misspelled one
+-- would make @!=@ pass.
+unboundInAsserts :: BEL.Env -> CallItem -> [Text]
+unboundInAsserts env ci =
+    [ name
+    | line <- specAssertionsOrMt ci
+    , Right names <- [checkAssert line]
+    , name <- names
+    , not (HM.member name (BEL.bindings env))
+    , name `notElem` captured ]
+  where
+    captured = let RhsDict d = specCapturesOrMt ci in map fst d
 
 unboundIn :: BEL.Env -> [BEL.Part] -> [Text]
 unboundIn env parts =
@@ -772,19 +797,16 @@ renderOrEmpty env parts = do
 
 -- | Render expected response headers.
 renderHeadersMap :: BEL.Env -> RhsDict
-                 -> IO (HM.HashMap (CaseInsensitive.CI BS.ByteString) Aeson.Value)
+                 -> IO [(CaseInsensitive.CI BS.ByteString, Aeson.Value)]
 renderHeadersMap env (RhsDict expectHeaders) =
-    foldM (\ acc (k, parts) -> do
-               rendered <- BEL.render env (Aeson.String "") parts
-               let ciKey = CaseInsensitive.mk (TE.encodeUtf8 k)
-               pure $ HM.insert ciKey rendered acc )
-          HM.empty
-          (HM.toList expectHeaders)
+    for expectHeaders $ \ (k, parts) -> do
+        rendered <- BEL.render env (Aeson.String "") parts
+        pure (CaseInsensitive.mk (TE.encodeUtf8 k), rendered)
 
 renderRequestQuery :: BEL.Env -> Maybe RequestSquare -> IO Text
 renderRequestQuery _ Nothing = pure ""
 renderRequestQuery env' (Just (RequestSquareQuery (RhsDict qp))) = do
-    pairs <- forM (HM.toList qp) $ \ (k, parts) -> do
+    pairs <- forM qp $ \ (k, parts) -> do
         rendered <- BEL.render env' (Aeson.String "") parts
         -- ??: pattern matching might not be necessary if BEL.render Aeson output is stable
         let bsValue = case rendered of
@@ -798,7 +820,7 @@ renderRequestQuery _ _ = pure ""
 renderRequestForm :: BEL.Env -> Maybe RequestSquare -> IO Text
 renderRequestForm _ Nothing = pure ""
 renderRequestForm env' (Just (RequestSquareForm (RhsDict formFields))) = do
-    pairs <- forM (HM.toList formFields) $ \ (k, parts) -> do
+    pairs <- forM formFields $ \ (k, parts) -> do
         rendered <- BEL.render env' (Aeson.String "") parts
         let bsValue = case rendered of
                 Aeson.String t -> TE.encodeUtf8 t
@@ -811,7 +833,7 @@ renderRequestForm _ _ = pure ""
 renderRequestCookies :: BEL.Env -> Maybe RequestSquare -> IO [(HeaderName, BS.ByteString)]
 renderRequestCookies _ Nothing = pure []
 renderRequestCookies env' (Just (RequestSquareCookies (RhsDict ck))) = do
-    pairs <- forM (HM.toList ck) $ \ (k, parts) -> do
+    pairs <- forM ck $ \ (k, parts) -> do
         rendered <- BEL.render env' (Aeson.String "") parts
         let bsValue = case rendered of
                 Aeson.String t -> TE.encodeUtf8 t
@@ -910,17 +932,6 @@ stringStateAfter st t = fst (Text.foldl' step (st, False) t)
         | c == '\\' = (True, True)
         | c == '"'   = (False, False)
         | otherwise  = (True, False)
-
---------------------------------------------------------------------------------
--- More lib than app code
---------------------------------------------------------------------------------
-foldlWithKeyM' :: (Monad m) => (a -> k -> v -> m a)
-                            -> a
-                            -> HM.HashMap k v
-                            -> m a
-foldlWithKeyM' f z0 hm = foldM step z0 (HM.toList hm)
-    where
-    step !acc (k, v) = f acc k v
 
 --------------------------------------------------------------------------------
 -- Request capture (persists requests for the dashboard run detail)

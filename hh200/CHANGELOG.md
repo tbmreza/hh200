@@ -20,5 +20,18 @@ and this project adheres to the
 
   An entry with text around its template, like `TOK: Bearer {{...}}`, is still a string, and a
   number still appears as `5` in a URL, header or query.
+- An `[Asserts]` line that isn't one whole expression (`>jsonpath "$.id" > 100`, a misspelled
+  `jsnpath`) is a parse error, a name nothing binds stops the request, and a line passes only if
+  its value is `true`. All of these used to pass.
+- `null` in an expected JSON body matches only `null`, not any value.
+- Double quotes around a request header, query, form or cookie value are sent, not stripped.
+
+### Fixed
+
+- `[Query]` on a URL that has a query sent `?a=1?b=2`; it sends `?a=1&b=2`.
+- A repeated query, form or header name sent one glued value (`tag=ab`); each line is sent.
+- A space in a URL cut it short and sent the rest as an empty header; it is a parse error.
+- Non-ASCII arguments, variables and scripts were sent corrupted, or not read, without a UTF-8 locale.
+- `Authorization`, cookies and other credential headers followed a redirect to another host.
 
 ## 0.1.0.0 - YYYY-MM-DD
