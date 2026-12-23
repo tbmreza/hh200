@@ -22,7 +22,8 @@ response  := ["HTTP" codes newline] [headers] [squares] [body] newline
 - `headers` are `Key: value` lines. A repeated name in the headers, `[Query]`,
   `[Form]` or `[MultipartFormData]` is sent once per line, in order. Double
   quotes are part of the value (`If-None-Match: "abc"`), except around a
-  `[Vars]`, `[Captures]` or `[Configs]` value, where they only delimit it. A
+  `[Vars]`, `[Captures]` or `[Configs]` value or an expected response header,
+  where one pair only delimits it (expect a quoted one with `ETag: ""abc""`). A
   name repeated in `[Vars]` or `[Captures]` takes its last value.
 - A response `body` is a subset of the JSON to expect; `null` matches only
   `null`.

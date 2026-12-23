@@ -67,6 +67,7 @@ fixtureApp = do
         S.addHeader "Set-Cookie" "a=1"
         S.addHeader "Set-Cookie" "b=2"
         S.text "ok"
+    S.get "/etag" $ S.setHeader "ETag" "\"abc\"" >> S.text "ok"
     S.get "/to-self" $ S.redirect "/seen"
     S.get "/to-localhost" $ do
         host <- S.header "Host"
@@ -441,6 +442,8 @@ phase1Tests = testGroup "phase 1: [Vars], files, external variables"
       "GET http://127.0.0.1:PORT/json\nHTTP 200\n[Asserts]\n>debug jsonpath \"$.missing\"\n"
   , expectIn Ok "an expected header may match any of the response's repeated headers" inputsAt
       "GET http://127.0.0.1:PORT/cookies\nHTTP 200\nSet-Cookie: a=1\nSet-Cookie: b=2\n"
+  , expectIn Ok "an expected header that is itself quoted takes a second pair of quotes" inputsAt
+      "GET http://127.0.0.1:PORT/etag\nHTTP 200\nETag: \"\"abc\"\"\n"
   , expectIn AssertFail "an expected header that no repeated header matches fails" inputsAt
       "GET http://127.0.0.1:PORT/cookies\nHTTP 200\nSet-Cookie: a=1\nSet-Cookie: b=3\n"
   , expectIn Ok "a redirect to another host drops credentials and keeps other headers" inputsAt

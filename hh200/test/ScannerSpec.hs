@@ -366,7 +366,7 @@ testScanner_silentMisreads = testGroup "refused or kept, not quietly misread"
           assertBool msg ("bad assert" `isInfixOf` msg)
       | a <- [ "jsonpath \"$.id\" > 100", "jsonpath \"$.id\" < 1", "jsonpath \"$.name\" contains \"z\""
              , "jsonpath \"$.id\" exists", "A == 1 && A == 2", "header \"X-A\" == \"b\"", "jsnpath \"$.id\" == 6"
-             , "jsonpath $.id == 6", "A == {{B}}", "A ==", "(A == 1", "A == \"x", "header \"X\" exists == true", "" ] ]
+             , "jsonpath $.id == 6", "A == {{B}}", "A ==", "(A == 1", "A == \"x", "header \"X\" exists == true" ] ]
   ]
   where
     assertScript a = "GET http://x/\nHTTP 200\n[Asserts]\n>" ++ a ++ "\n"

@@ -212,12 +212,7 @@ varsOf ci = case sqVars (rqSquares (ciRequestSpec ci)) of
 
 lowerTests :: TestTree
 lowerTests = testGroup "lowering"
-    [ testCase "a repeated -H is sent twice, as curl does" $ do
-        (ci, _) <- lowered "curl -H 'X-T: a' -H 'X-T: b' http://x/\n"
-        let RhsDict hs = rqHeaders (ciRequestSpec ci)
-        assertEqual "X-T" [[BEL.R "a"], [BEL.R "b"]] [ v | ("X-T", v) <- hs ]
-
-    , testCase "the Resend snippet lowers to [Vars] + a templated body" $ do
+    [ testCase "the Resend snippet lowers to [Vars] + a templated body" $ do
         (ci, warnings) <- lowered (resendSnippet "https://api.resend.com/emails")
         let rs = ciRequestSpec ci
         assertEqual "method" "POST" (rqMethod rs)

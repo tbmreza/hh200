@@ -137,10 +137,14 @@ response :: { ResponseSpec }
 response : response_parts crlf { mkResponse $1 }
 
 response_parts :: { ([Status], Maybe RhsDict, (Maybe ResponseSquare, Maybe ResponseSquare), Maybe String) }
-response_parts : "HTTP" response_codes crlf opt_bindings opt_rsqrs opt_body { (map statusFrom $2, $4, $5, $6) }
-               | bindings opt_rsqrs opt_body                              { ([], Just (verbatim $1), $2, $3) }
+response_parts : "HTTP" response_codes crlf opt_expected opt_rsqrs opt_body { (map statusFrom $2, $4, $5, $6) }
+               | bindings opt_rsqrs opt_body                              { ([], Just (unquoted $1), $2, $3) }
                | response_sqrs opt_body                                   { ([], Nothing, $1, $2) }
                | braced                                                   { ([], Nothing, rpSquaresNothing, Just $1) }
+
+opt_expected :: { Maybe RhsDict }
+opt_expected : {- empty -} { Nothing }
+             | bindings    { Just (unquoted $1) }
 
 opt_rsqrs :: { (Maybe ResponseSquare, Maybe ResponseSquare) }
 opt_rsqrs : {- empty -}   { rpSquaresNothing }
@@ -272,13 +276,13 @@ mkResponse (statuses, mHeaders, squares, mBody) =
         , rpBody = maybe "" Text.pack mBody
         }
 
--- | Bindings that go on the wire (headers, query, form, cookies), where double
+-- | Bindings that go on the wire (request headers, query, form, cookies), where double
 -- quotes are part of the value: @If-None-Match: "abc"@.
 verbatim :: [(String, String)] -> RhsDict
 verbatim bs = RhsDict [ (Text.pack k, BEL.partitions (Text.pack v)) | (k, v) <- bs ]
 
--- | Bindings that name a value inside the script (@[Vars]@, @[Captures]@,
--- @[Configs]@), where one pair of surrounding double quotes only delimits it.
+-- | Bindings that stay in the script (@[Vars]@, @[Captures]@, @[Configs]@,
+-- expected response headers), where one pair of surrounding double quotes only delimits it.
 unquoted :: [(String, String)] -> RhsDict
 unquoted bs = verbatim [ (k, trimQuotes v) | (k, v) <- bs ]
 

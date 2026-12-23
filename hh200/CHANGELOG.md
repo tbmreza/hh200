@@ -24,7 +24,7 @@ and this project adheres to the
   `jsnpath`) is a parse error, a name nothing binds stops the request, and a line passes only if
   its value is `true`. All of these used to pass.
 - `null` in an expected JSON body matches only `null`, not any value.
-- Double quotes around a header, query, form or cookie value are sent, not stripped.
+- Double quotes around a request header, query, form or cookie value are sent, not stripped.
 
 ### Fixed
 

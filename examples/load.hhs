@@ -12,6 +12,5 @@ load: skip if possible
 
 { "title": "bisa", "content": "isi pdfnya." }
 HTTP 200
-[Asserts]
->header "Content-Type" == "application/pdf"
+Content-Type: application/pdf
 

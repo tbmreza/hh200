@@ -28,6 +28,6 @@ $ hh200 --version
 >= 0
 
 # 6. A non-ASCII argument reaches the server intact without a UTF-8 locale.
-$ LC_ALL=C hh200 -o - -C 'POST {{BASE}}/echo\n{ "s": "café" }' 2>/dev/null
+$ LC_ALL=C hh200 -o - -C "$(printf 'POST {{BASE}}/echo\n{ "s": "café" }')" 2>/dev/null
 > /café/
 >= 0
