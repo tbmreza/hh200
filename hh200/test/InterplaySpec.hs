@@ -10,7 +10,7 @@
 --   * "not implemented yet" are real assertions about behaviour hh200 doesn't
 --     have; they fail until it does. Most call a function whose body is still
 --     'undefined'. Leave them out with
---     @stack test --ta "-p '!/not implemented yet/'"@.
+--     @stack test --ta '-p "!/not implemented yet/"'@.
 --   * "pending" waits for a decision and asserts nothing.
 module InterplaySpec (spec) where
 
