@@ -1,6 +1,6 @@
 {-# LANGUAGE OverloadedStrings #-}
 
-module DashboardSpec (spec, withTestDb, withScript) where
+module DashboardSpec (spec, withTestDb, withScript, withDashboard, getLbs, postLbs, runReq) where
 
 import           Control.Concurrent (MVar, forkIO, newEmptyMVar, putMVar, takeMVar)
 import           Control.Exception (finally)

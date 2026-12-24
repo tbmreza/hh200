@@ -141,6 +141,7 @@ test-suite hh200-test
       EventStreamSpec
       FetchBodySpec
       ForegroundRunSpec
+      InterplaySpec
       LspSpec
       McpProtocolSpec
       McpResourceSpec

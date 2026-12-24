@@ -20,6 +20,9 @@ module Hh200.McpServer
   , grammarResourceContents
   , readResource
   , validateScriptResult
+    -- * Working with a running dashboard (stubs)
+  , statusResult
+  , endMcpSession
   ) where
 
 import           Control.Exception (IOException, try)
@@ -355,3 +358,21 @@ toolArguments obj =
     case KM.lookup "arguments" (paramsOf obj) of
         Just (Object a) -> a
         _ -> KM.empty
+
+--------------------------------------------------------------------------------
+-- Working with a running dashboard
+--------------------------------------------------------------------------------
+
+-- | What a @status@ tool reports:
+-- @{"dashboard": URL or null, "run": {"id","origin","suspect"} or null}@.
+--
+-- Stub: not implemented, and no tool calls it. Pinned by @InterplaySpec@.
+statusResult :: IO Value
+statusResult = undefined
+
+-- | Clean up after the session with this id: stop the runs it started, and
+-- leave the dashboard and everybody else's runs alone.
+--
+-- Stub: not implemented. Pinned by @InterplaySpec@.
+endMcpSession :: Text -> IO ()
+endMcpSession = undefined

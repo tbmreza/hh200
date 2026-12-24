@@ -18,6 +18,9 @@ module Hh200.Runner
   , fetchBody
   , runOnce
   , defaultRunName
+    -- * Runs with an owner (stubs)
+  , startRunFrom
+  , stopRunFrom
   ) where
 
 
@@ -40,7 +43,7 @@ import           System.IO (hPutStrLn, stderr)
 import           System.Timeout (timeout)
 
 import           Hh200.Control (ControlSignal (..), controlSocketPath, parseControlSignal, startControlListener)
-import           Hh200.Database (initDb, closeDb, insertRun, finishRun, getLatestRunningRun, RunRow (..), RREndTime (..), insertCapturedRequest, CapturedRequest (..))
+import           Hh200.Database (initDb, closeDb, insertRun, finishRun, getLatestRunningRun, RunRow (..), RREndTime (..), insertCapturedRequest, CapturedRequest (..), RunOrigin)
 import           Hh200.Execution (CaptureCtx (..), CourierCtx (..), newReporterWith, plainException, runScriptFinalEnv, wasReported)
 import           Hh200.Inputs (seedEnv)
 import qualified BEL
@@ -476,3 +479,16 @@ runWriter conn queue done = loop
                         ++ " captured requests were not recorded: " ++ displayException e)
                 Right () -> pure ()
         if sentinel then putMVar done () else loop
+
+-- | 'startRun', recording who asked for the run.
+--
+-- Stub: not implemented. Pinned by @InterplaySpec@.
+startRunFrom :: RunOrigin -> RunRequest -> IO (Either StartError Int64)
+startRunFrom = undefined
+
+-- | Stop a run on behalf of its owner. 'Left', leaving the run alone, when
+-- somebody else started it.
+--
+-- Stub: not implemented. Pinned by @InterplaySpec@.
+stopRunFrom :: RunOrigin -> Int64 -> IO (Either Text ())
+stopRunFrom = undefined

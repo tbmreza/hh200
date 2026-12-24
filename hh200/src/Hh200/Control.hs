@@ -13,6 +13,10 @@ module Hh200.Control
   , ControlSignal (..)
   , parseControlSignal
   , startControlListener
+    -- * Finding a running dashboard (stubs)
+  , DashboardEndpoint (..)
+  , advertiseDashboard
+  , findDashboard
   ) where
 
 import           Control.Concurrent (forkIO, killThread)
@@ -122,3 +126,29 @@ clearStaleSocket path = do
                             pure $ case r of
                                 Right () -> Right ()
                                 Left (e :: IOException) -> Left ("cannot remove stale " <> Text.pack path <> ": " <> Text.pack (show e))
+
+--------------------------------------------------------------------------------
+-- Finding a running dashboard
+--------------------------------------------------------------------------------
+
+-- | Where a running dashboard answers, and which hh200 it is.
+data DashboardEndpoint = DashboardEndpoint
+  { endpointPort    :: Int
+  , endpointVersion :: Text  -- ^ lets a client notice it is a different binary
+  } deriving (Show, Eq)
+
+-- | Make this dashboard findable by other hh200 processes. 'Left' if another
+-- live dashboard already is; a dead one's leftovers are replaced. The result
+-- withdraws it. Whatever it leaves on disk belongs next to
+-- 'controlSocketPath', so that tests get one of their own.
+--
+-- Stub: not implemented. Pinned by @InterplaySpec@.
+advertiseDashboard :: DashboardEndpoint -> IO (Either Text (IO ()))
+advertiseDashboard = undefined
+
+-- | The dashboard running on this machine, if one answers. What a dashboard
+-- that died left behind is 'Nothing', not an error.
+--
+-- Stub: not implemented. Pinned by @InterplaySpec@.
+findDashboard :: IO (Maybe DashboardEndpoint)
+findDashboard = undefined

@@ -475,3 +475,31 @@ listRequestsByRun conn runId = do
     case result of
         Left (e :: SomeException) -> pure (Left (Text.pack (displayException e)))
         Right details -> pure (Right details)
+
+--------------------------------------------------------------------------------
+-- Who started a run, and whether to trust its numbers
+--------------------------------------------------------------------------------
+
+-- | Which interface started a run. An MCP run carries its session's id.
+data RunOrigin = OriginCli | OriginDashboard | OriginMcp Text
+    deriving (Show, Eq)
+
+-- | Who started a run.
+--
+-- Stub: not implemented (needs a migration). Pinned by @InterplaySpec@.
+getRunOrigin :: Connection -> Int64 -> IO (Either Text RunOrigin)
+getRunOrigin = undefined
+
+-- | The generator's report on itself: did it send when it meant to?
+data RunHealth = RunHealth
+  { healthSent     :: Int
+  , healthMaxLagMs :: Double  -- ^ the latest a request left after its intended time
+  , healthSuspect  :: Bool    -- ^ the generator fell behind; don't blame the target
+  } deriving (Show, Eq)
+
+-- | A run's 'RunHealth', as far as it has been recorded.
+--
+-- Stub: not implemented (needs intended and actual send times). Pinned by
+-- @InterplaySpec@.
+getRunHealth :: Connection -> Int64 -> IO (Either Text RunHealth)
+getRunHealth = undefined

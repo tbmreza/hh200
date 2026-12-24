@@ -16,6 +16,7 @@ module Hh200.TokenBucketWorkerPool
   , getStats
   , courier
   , RunState(..)
+  , summarizeSends
   ) where
 
 
@@ -26,6 +27,7 @@ import           Control.Exception (bracket, try, SomeException)
 import           Control.Monad (forever, unless)
 
 import           Hh200.Types
+import           Hh200.Database (RunHealth)
 import           Hh200.Execution (runScriptMWith, plainException, wasReported, CourierCtx(..), CaptureCtx, Reporter (..))
 import           Hh200.Inputs (RunInputs (..), seedEnv)
 import qualified Hh200.Http as Http
@@ -137,3 +139,10 @@ getStats rl = do
         , capacity      = bucketCapacity (rlConfig rl)
         }
 
+-- | Judge a generator by its sends, each an (intended, actual) time in
+-- milliseconds. Suspect when any send left later than the tolerance (also in
+-- milliseconds); a send that left early has no lag.
+--
+-- Stub: not implemented. Pinned by @InterplaySpec@.
+summarizeSends :: Double -> [(Double, Double)] -> RunHealth
+summarizeSends = undefined
