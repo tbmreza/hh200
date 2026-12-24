@@ -14,6 +14,7 @@ import qualified FetchBodySpec
 import qualified TokenBucketWorkerPoolSpec
 import qualified McpProtocolSpec
 import qualified McpResourceSpec
+import qualified InterplaySpec
 import qualified ValidateSpec
 import qualified CurlSpec
 import qualified CurlUnitSpec
@@ -41,6 +42,7 @@ main = defaultMain $ localOption (NumThreads 1) $ testGroup "Hh200 Tests"
   , TokenBucketWorkerPoolSpec.spec
   , McpResourceSpec.spec
   , McpProtocolSpec.spec
+  , InterplaySpec.spec
   , ValidateSpec.spec
   , CurlSpec.spec
   , CurlUnitSpec.spec

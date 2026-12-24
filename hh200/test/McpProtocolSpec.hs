@@ -7,7 +7,24 @@
 -- The last group drives real runs (a CLI run through 'go', a dashboard run
 -- through 'startRun') with the control tools, so pause/resume/stop are
 -- checked end to end: MCP -> control socket -> run.
-module McpProtocolSpec (spec) where
+module McpProtocolSpec
+  ( spec
+    -- * Harness, shared with "InterplaySpec"
+  , Client (..)
+  , withMcp
+  , callTool
+  , at
+  , toolText
+  , isToolError
+  , withSocketPath
+  , withCountingServer
+  , loopScript
+  , slowLoopScript
+  , eventually
+  , startCliRun
+  , awaitSocket
+  , runStatus
+  ) where
 
 import           Control.Concurrent (forkIO, threadDelay)
 import           Control.Concurrent.MVar

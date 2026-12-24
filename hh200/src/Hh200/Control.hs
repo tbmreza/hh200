@@ -13,9 +13,14 @@ module Hh200.Control
   , ControlSignal (..)
   , parseControlSignal
   , startControlListener
+    -- * Finding a running dashboard (stubs)
+  , DashboardEndpoint (..)
+  , advertiseDashboard
+  , findDashboard
   ) where
 
 import           Control.Concurrent (forkIO, killThread)
+import           Control.Concurrent.MVar (newEmptyMVar, putMVar, readMVar)
 import           Control.Exception (IOException, SomeException, bracketOnError, finally, try)
 import           Control.Monad (forever, unless, void)
 import qualified Data.ByteString.Char8 as C8
@@ -31,6 +36,7 @@ import qualified Network.Socket.ByteString as NBS
 import qualified Network.Socket.ByteString.Lazy as NBSL
 import           System.Environment (lookupEnv)
 import           System.Posix.Files (fileExist, getSymbolicLinkStatus, isSocket, removeLink)
+import           System.Timeout (timeout)
 
 -- | Path of the Unix domain socket that receives pause/resume/stop signals.
 -- Overridable via @HH200_CONTROL_SOCKET@ so tests can point it at a socket
@@ -66,6 +72,11 @@ parseControlSignal raw =
 -- process is still accepting on @path@, or @path@ is something other than a
 -- socket, nothing is touched and the reason comes back as 'Left'.
 --
+-- Messages are handled in the order their connections arrived, so a pause
+-- followed by a resume ends up resumed. A client that keeps its connection open
+-- holds up the ones after it for at most 'slowClientMicros'; its own message is
+-- still handled whenever it finishes.
+--
 -- On success the result is the action that stops listening and removes the
 -- socket file; call it when the run ends.
 startControlListener :: FilePath -> (Text -> IO ()) -> IO (Either Text (IO ()))
@@ -86,7 +97,9 @@ startControlListener path handler = do
   where
     acceptLoop sock = forever $ do
         (client, _) <- accept sock
-        void $ forkIO $ readAll client C8.empty `finally` close client
+        done <- newEmptyMVar
+        void $ forkIO $ readAll client C8.empty `finally` close client `finally` putMVar done ()
+        void $ timeout slowClientMicros (readMVar done)
 
     -- One message per connection: read to EOF, then dispatch.
     readAll client acc = do
@@ -99,6 +112,11 @@ startControlListener path handler = do
         killThread tid
         close sock
         void (try (removeLink path) :: IO (Either IOException ()))
+
+-- | How long the listener waits for one client before it serves the next. Real
+-- clients send a word and close at once.
+slowClientMicros :: Int
+slowClientMicros = 1000000
 
 -- | Make @path@ free to bind: remove a dead socket file, refuse to touch a
 -- live one or a non-socket. (network's 'bind' already retries over a dead
@@ -122,3 +140,29 @@ clearStaleSocket path = do
                             pure $ case r of
                                 Right () -> Right ()
                                 Left (e :: IOException) -> Left ("cannot remove stale " <> Text.pack path <> ": " <> Text.pack (show e))
+
+--------------------------------------------------------------------------------
+-- Finding a running dashboard
+--------------------------------------------------------------------------------
+
+-- | Where a running dashboard answers, and which hh200 it is.
+data DashboardEndpoint = DashboardEndpoint
+  { endpointPort    :: Int
+  , endpointVersion :: Text  -- ^ lets a client notice it is a different binary
+  } deriving (Show, Eq)
+
+-- | Make this dashboard findable by other hh200 processes. 'Left' if another
+-- live dashboard already is; a dead one's leftovers are replaced. The result
+-- withdraws it. Whatever it leaves on disk belongs next to
+-- 'controlSocketPath', so that tests get one of their own.
+--
+-- Stub: not implemented. Pinned by @InterplaySpec@.
+advertiseDashboard :: DashboardEndpoint -> IO (Either Text (IO ()))
+advertiseDashboard = undefined
+
+-- | The dashboard running on this machine, if one answers. What a dashboard
+-- that died left behind is 'Nothing', not an error.
+--
+-- Stub: not implemented. Pinned by @InterplaySpec@.
+findDashboard :: IO (Maybe DashboardEndpoint)
+findDashboard = undefined
