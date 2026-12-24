@@ -4,14 +4,13 @@
 -- | The dashboard, the MCP server and the load generator working on the same
 -- runs. 'McpProtocolSpec' and 'DashboardSpec' check each one alone.
 --
--- Four groups:
+-- Three groups:
 --
 --   * "works today" passes.
---   * "known bug" fails until the bug is fixed.
 --   * "not implemented yet" are real assertions about behaviour hh200 doesn't
 --     have; they fail until it does. Most call a function whose body is still
 --     'undefined'. Leave them out with
---     @stack test --ta "-p '!/not implemented yet/ && !/known bug/'"@.
+--     @stack test --ta "-p '!/not implemented yet/'"@.
 --   * "pending" waits for a decision and asserts nothing.
 module InterplaySpec (spec) where
 
@@ -30,7 +29,8 @@ import qualified Data.Text as T
 import qualified Data.Vector as V
 import qualified Network.HTTP.Client as HC
 import           Network.HTTP.Types.Status (statusCode)
-import           Network.Socket (Family (AF_UNIX), SockAddr (SockAddrUnix), SocketType (Stream), bind, close, defaultProtocol, socket)
+import           Network.Socket (Family (AF_UNIX), SockAddr (SockAddrUnix), SocketType (Stream), bind, close, connect, defaultProtocol, socket)
+import qualified Network.Socket.ByteString as NBS
 import           System.Directory (doesPathExist)
 import           System.Timeout (timeout)
 import           Test.Tasty
@@ -56,9 +56,9 @@ spec = testGroup "Interplay"
       , testSigWithoutRun
       , testMcpSessionEndLeavesRun
       , testStalledSseConsumer
+      , testSignalsInOrder
+      , testIdleClientDoesNotBlock
       ]
-  , testGroup "known bug"
-      [ testSignalsInOrder ]
   , testGroup "not implemented yet"
       [ testGroup "finding the dashboard"
           [ testFindNone
@@ -267,14 +267,8 @@ testStalledSseConsumer = testCase "dashboard tabs that stop reading don't hold u
             assertAccepted "stop" =<< callTool c 1 "stop" (object [])
             assertStopped rid
 
---------------------------------------------------------------------------------
--- Known bug
---------------------------------------------------------------------------------
-
--- | 'startControlListener' hands each connection to a thread of its own, so
--- two signals sent one after the other can be applied in the other order: a
--- quick pause and resume sometimes leaves the run paused. The writers return
--- "ok" once the bytes are sent, so they can't tell.
+-- | A quick pause and resume must not leave the run paused. The writers return
+-- "ok" once the bytes are sent, so they couldn't tell.
 testSignalsInOrder :: TestTree
 testSignalsInOrder = testCase "signals sent one after the other are applied in that order" $
     withSocketPath $ \sock -> do
@@ -292,6 +286,24 @@ testSignalsInOrder = testCase "signals sent one after the other are applied in t
                 pure (reverse msgs)
             maybe (assertFailure "a signal was lost") (pure . (/= ["pause", "resume"])) applied
         assertEqual "pairs applied the wrong way round" 0 (length (filter id swapped))
+
+-- | A client that connects and says nothing (@nc -U@ waiting for input) must
+-- not keep a stop from getting through, and still gets its own say later.
+testIdleClientDoesNotBlock :: TestTree
+testIdleClientDoesNotBlock = testCase "an idle control client doesn't block a stop" $
+    withSocketPath $ \sock -> do
+        got <- newTVarIO []
+        listening <- startControlListener sock (\msg -> atomically (modifyTVar' got (msg :)))
+        stopListening <- either (assertFailure . T.unpack) pure listening
+        let awaitMsgs want = timeout 5000000 $ atomically $ readTVar got >>= check . (== want) . reverse
+        flip finally stopListening $
+            bracket (socket AF_UNIX Stream defaultProtocol) close $ \idle -> do
+                connect idle (SockAddrUnix sock)
+                controlSocketWriter sock "stop"
+                assertEqual "stop handled while the other client idles" (Just ()) =<< awaitMsgs ["stop"]
+                NBS.sendAll idle "resume"
+                close idle
+                assertEqual "the idle client's own message" (Just ()) =<< awaitMsgs ["stop", "resume"]
 
 --------------------------------------------------------------------------------
 -- Not implemented yet: finding the dashboard
