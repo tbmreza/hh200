@@ -104,6 +104,10 @@ testScanner_lrInvalid :: TestTree
 testScanner_lrInvalid = testGroup "Lexer and Parser - Errors"
   [ testCase "Invalid method fails" $ refused "INVALID http://httpbin.org/post"
   , testCase "Empty input fails" $ refused ""
+  , testCase "a character that starts no token is a lex error with a message" $
+      case Hh.scanSafe "GET / @" of
+        Right toks -> assertFailure ("expected a lex error, got " ++ show toks)
+        Left err -> assertBool "error message is present" (not (null (Hh.lexErrorMsg err)))
   ]
 
 assertResponseSquares :: Hh.ResponseSpec -> IO ()

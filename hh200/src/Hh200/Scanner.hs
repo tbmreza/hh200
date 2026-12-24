@@ -27,12 +27,12 @@ import           Data.List (isPrefixOf)
 import           Data.Text (Text)
 import qualified Data.Text as Text
 import qualified Data.Text.Encoding as TE
-import           Data.Maybe (isJust, listToMaybe)
+import           Data.Maybe (isJust)
 import           Data.Text.Encoding.Error (lenientDecode)
 
 import Hh200.Types (Script(..), HostInfo(..), Snippet(..), defaultHostInfo, SrcPos, SrcSpan(..), DocIndex(..), Diagnostic(..), parseCount, parseDuration, trimQuotes)
-import           L ( Alex, AlexPosn (..), AlexUserState (..), LexError (..), Token (..)
-                  , alexGetUserState, alexMonadScan, alexScanTokens, alexSetUserState, getPos, lexErrorMsg, runAlex, tokenSpan )
+import           L ( AlexPosn (..), LexError (..), Token (..)
+                  , alexScanTokens, getPos, lexErrorMsg )
 import           P (ParseFailure (..), parse, stripRhs)
 import           Hh200.Diagnose (diagnoseLexError, diagnoseParseFailure, isBody, isHttp, renderDiagnostic, sectionName)
 
@@ -87,72 +87,6 @@ analyzeSource name src = first (Text.intercalate "\n" . map (renderDiagnostic na
 
 scanSafe :: String -> Either LexError [Token]
 scanSafe = alexScanTokens
-
-complete :: Text -> Int -> [Text]
-complete input pos = map Text.pack (completeString (Text.unpack input) pos)
-
-completeString :: String -> Int -> [String]
-completeString input pos =
-    let prefix = take pos input
-        revPrefix = reverse prefix
-        partial = reverse $ takeWhile (`notElem` (" \t\n" :: String)) revPrefix
-
-        -- Determine context by scanning the prefix
-        tokens = case scanSafe prefix of
-            Right ts -> ts
-            Left _ -> [] -- Fallback if scan fails
-
-        blockHeaders = filter isBlockHeader tokens
-        lastBlock = listToMaybe (reverse blockHeaders)
-
-        isBlockHeader (KW_CONFIGS _) = True
-        isBlockHeader (KW_CAPTURES _) = True
-        isBlockHeader (KW_ASSERTS _) = True
-        isBlockHeader (KW_VARS _) = True
-        isBlockHeader _ = False
-
-        candidates = case lastBlock of
-            Just (KW_CONFIGS _) -> [ "timeout", "events" ]
-            _ -> [ "GET", "POST", "PUT", "DELETE", "PATCH", "OPTIONS", "HEAD", "TRACE", "CONNECT"
-                 , "HTTP"
-                 , "Configs", "Captures", "Asserts", "Vars"
-                 , "then"
-                 ] ++ extractCaptures tokens
-
-        matches cand = (map toLower partial) `isPrefixOf` (map toLower cand)
-    in filter matches candidates
-
-extractCaptures :: [Token] -> [String]
-extractCaptures [] = []
-extractCaptures (KW_VARS p : rest) = extractCaptures (KW_CAPTURES p : rest)
-extractCaptures (KW_CAPTURES _ : rest) = collectIds rest
-    where
-    collectIds (IDENTIFIER _ s : ts) = s : collectIds ts
-    -- Stop at next block header or EOF, skip other tokens (like COLON, RHS)
-    collectIds (t:ts)
-        | isBlockStart t = extractCaptures (t:ts)
-        | otherwise = collectIds ts
-    collectIds [] = []
-
-extractCaptures (_:rest) = extractCaptures rest
-
-hover :: Text -> Int -> Maybe Text
-hover input pos =
-    case scanSafe (Text.unpack input) of
-        Left _ -> Nothing
-        Right tokens -> 
-            case filter (covering pos) tokens of
-                (t:_) -> docFor t
-                [] -> Nothing
-
-    where
-    docFor :: Token -> Maybe Text
-    docFor t = case t of
-        METHOD _ _ -> Just "HTTP Method"
-        KW_CONFIGS _ -> Just "Configuration block"
-        IDENTIFIER _ "timeout" -> Just "Config: how long to wait for the whole response, such as 60s"
-        IDENTIFIER _ "events" -> Just "Config: how many server-sent events to read before the checks run"
-        _ -> Nothing
 
 -- | Parse a token list into a 'Script' (with its semantic index).
 parseTokens :: [Token] -> IO (Either ParseFailure Script)
@@ -263,42 +197,6 @@ diagnostics input = do
     r <- parseWithDiagnostics input
     pure (either id (const []) r)
 
-documentSymbols :: Text -> [(Text, (Int, Int))]
-documentSymbols input =
-    case scanSafe (Text.unpack input) of
-        Left _ -> []
-        Right tokens -> [ (Text.pack name, pos) | (name, pos) <- findSymbols tokens ]
-
-    where
-    findSymbols :: [Token] -> [(String, (Int, Int))]
-    findSymbols [] = []
-    findSymbols (t:ts) = 
-        case t of
-            METHOD _ m -> case ts of
-                (URL _ u : rest) -> 
-                    let (AlexPn _ line col) = getPos t
-                    in (m ++ " " ++ u, (line, col)) : findSymbols rest
-                _ -> findSymbols ts
-            KW_CAPTURES _ -> 
-                let (caps, rest) = extractCaps ts
-                in caps ++ findSymbols rest
-            KW_VARS _ ->
-                let (vars, rest) = extractCaps ts
-                in vars ++ findSymbols rest
-            _ -> findSymbols ts
-
-    extractCaps :: [Token] -> ([(String, (Int, Int))], [Token])
-    extractCaps [] = ([], [])
-    extractCaps (t:ts)
-        | isBlockStart t = ([], t:ts)
-        | otherwise = 
-            case t of
-                IDENTIFIER p s -> 
-                    let (AlexPn _ l c) = p
-                        (more, rest) = extractCaps ts
-                    in ((s, (l, c)) : more, rest)
-                _ -> extractCaps ts
-
 isBlockStart :: Token -> Bool
 isBlockStart (KW_CONFIGS _) = True
 isBlockStart (KW_CAPTURES _) = True
@@ -389,12 +287,6 @@ captureAt pos (DocIndex caps usages) =
 
 inSpan :: SrcPos -> SrcSpan -> Bool
 inSpan p (SrcSpan s e) = p >= s && p < e
-
--- | Does a token span cover a character offset? Used by @hover@.
-covering :: Int -> Token -> Bool
-covering p t =
-    let (start, len) = tokenSpan t
-    in p >= start && p < (start + len)
 
 -- ??: after lsp format on save, implement Text based alternative implementation and bench
 formatRange :: Text -> ((Int, Int), (Int, Int)) -> [((Int, Int), (Int, Int), Text)]

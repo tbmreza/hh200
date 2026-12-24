@@ -8,7 +8,9 @@ Planned features live in `ROADMAP.md`, not here. Don't start one unless the owne
 ## Building and testing
 
 - The Haskell package lives in `hh200/`. Build and test from there with
-  `LANG=C.UTF-8 stack test`, as CI (`.github/workflows/ci.yml`) does (its runner is already UTF-8).
+  `LANG=C.UTF-8 stack test --ta '-p "!/not implemented yet/"'`, as CI (`.github/workflows/ci.yml`)
+  does (its runner is already UTF-8). The filter leaves out `InterplaySpec`'s tests for features that
+  don't exist yet; without it, those fail.
   Without a UTF-8 locale, the `ExecutionRunSpec` non-Latin-1 test fails reading its temp script.
 - Tests run in `hh200/`, so they use paths relative to it (`min/`, `../examples`, `../LICENSE`).
 - The toolchain needs `downloads.haskell.org` (GHC), Hackage, and `github.com` (the `bel-expr`
