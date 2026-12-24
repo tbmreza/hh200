@@ -181,6 +181,7 @@ binding :: { (String, String) }
 -- A bare name ends its line, so a text line such as @data on stdin@ is a parse
 -- error rather than three empty headers.
 binding : identifier newline crlf { ($1, "") }
+        | identifier ":" newline crlf { ($1, "") }
         | identifier s crlf   { ($1, trimQuotes (quotedText $2)) }
         | identifier rhs crlf { ($1, stripRhs $2) }
 
@@ -265,7 +266,7 @@ statusCode t = case t of
 mkRequest :: String -> LexedUrl -> Maybe RhsDict -> RequestSquares -> Maybe String -> RequestSpec
 mkRequest method url mHeaders squares mBody =
     RequestSpec
-        { rqMethod = Text.pack method
+        { rqMethod = Text.toUpper (Text.pack method)
         , rqUrl = url
         , rqHeaders = fromMaybe mtRhsDict mHeaders
         , rqSquares = squares

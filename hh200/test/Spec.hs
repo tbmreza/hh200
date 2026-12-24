@@ -23,6 +23,7 @@ import qualified ExecutionRunSpec
 import qualified CorpusSpec
 import qualified ReleaseScriptSpec
 import qualified VersionSpec
+import qualified WireSpec
 
 -- Run tests on a single thread: the Dashboard mutates process-global
 -- environment variables (HH200_SQLITE, HH200_CONTROL_SOCKET), so they must
@@ -38,6 +39,7 @@ main = defaultMain $ localOption (NumThreads 1) $ testGroup "Hh200 Tests"
   , DiagnoseSpec.spec
   , ForegroundRunSpec.spec
   , EventStreamSpec.spec
+  , WireSpec.spec
   , FetchBodySpec.spec
   , TokenBucketWorkerPoolSpec.spec
   , McpResourceSpec.spec

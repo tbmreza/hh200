@@ -308,9 +308,8 @@ EOF
   right after the `HTTP` line. A final `{ ... }` must be contained in the response JSON.
 - This is not Hurl: write `HTTP 200`, not `HTTP/1.1 200` or `HTTP *`, and `{{ }}` around captures.
 - URLs start with `http://`, `https://` or a `{{NAME}}` that does. Write a space as `%20`.
-- `[Query]` and `[Form]` names can't contain `.` or `[ ]`, or be a word like `options` or `Form`.
-  Put them in the URL, or in a backtick body with
-  `Content-Type: application/x-www-form-urlencoded`, percent-encoded.
+- `[Query]`, `[Form]` and `[MultipartFormData]` names and values are written as they are
+  (`user[name]: ann b`): hh200 encodes them. `avatar: file,photo.png` uploads a file.
 
 Use curl instead, and say why, when:
 

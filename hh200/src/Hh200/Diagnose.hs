@@ -11,13 +11,20 @@ module Hh200.Diagnose
     ( diagnoseLexError
     , diagnoseParseFailure
     , renderDiagnostic
+    , nameProblem
+    , sectionName
+    , isHttp
+    , isBody
     ) where
 
-import           Data.Char (isAlpha, isPrint, isSpace, isUpper)
+import           Data.Char (isAlpha, isAscii, isDigit, isPrint, isSpace, isUpper)
 import           Data.List (find, sort)
 import           Data.Maybe (listToMaybe)
 import           Data.Text (Text)
 import qualified Data.Text as Text
+import qualified Data.Text.Encoding as TE
+import           Data.Text.Encoding.Error (lenientDecode)
+import           Network.HTTP.Types.URI (urlEncode)
 
 import           Hh200.Types (DiagCode (..), Diagnostic (..), SrcPos, SrcSpan (..))
 import           L (AlexPosn (..), LexError (..), Token (..), getPos, tokenSpan)
@@ -118,6 +125,7 @@ explain src before rest stop (stopLine, stopCol)
         Finding (Just t) "this is a curl command, not an hh200 script"
             "write 'METHOD URL', with headers on the lines below; `hh200 --curl FILE --emit-hhs` translates a curl command"
     | Just finding <- sectionProblem = finding
+    | Just finding <- unsupportedName = finding
     | Just finding <- emptySection = finding
     | Just t <- misspeltMethod =
         let name = textOf t
@@ -132,11 +140,13 @@ explain src before rest stop (stopLine, stopCol)
                     ("write >" <> Text.strip lineText)
           | ended -> endedEarly
           | headerWithoutColon -> here
-                (if currentSection == Nothing then "expected ':' after the header name"
+                (if openSection == Nothing then "expected ':' after the header name"
                                               else "expected ':' after the name")
                 (if Text.toUpper firstWord == "HTTP"
                     then "the response line is in capitals: HTTP 200"
-                    else "headers are written 'Name: value'; a text body goes between backticks")
+                    else if openSection == Nothing
+                        then "headers are written 'Name: value'; a text body goes between backticks"
+                        else "entries are written 'name: value'")
           | AtToken (BRACE_CLS _) <- stop ->
                 here "this '}' has no matching '{'" "a JSON body starts with '{' on a line below the URL"
           | AtToken (QUOTE _) <- stop -> here "this '\"' is never closed" "a name is written \"like this\", on one line"
@@ -231,6 +241,30 @@ explain src before rest stop (stopLine, stopCol)
             _ -> False
         bracketed = Text.strip (Text.takeWhile (/= ']') (Text.drop 1 (Text.dropWhile (/= '[') lineText)))
 
+    -- NAME: VALUE in a section, where the name isn't one the lexer reads.
+    unsupportedName
+        | Just section <- openSection
+        , (written, afterName) <- Text.breakOn ":" (Text.strip lineText)
+        , Just value <- Text.stripPrefix ":" afterName
+        , Text.null value || Text.take 1 value == " "
+        , not (Text.null written), Text.take 1 written `notElem` ["[", "`", ">"]
+        , "{{" `Text.isPrefixOf` written || not ("{" `Text.isPrefixOf` written)
+        , name <- Text.dropAround (== '"') written
+        , Just reason <- maybe (if name /= written then Just "names aren't quoted" else Nothing) Just (nameProblem section name) =
+            Just $ atLineStart ("'" <> shorten written <> "' can't be a name in [" <> section <> "]: " <> reason) $
+                if name /= written && nameProblem section name == Nothing
+                    then "write " <> name <> ": " <> shorten (Text.strip value)
+                    else otherWay section name (Text.strip value)
+        | otherwise = Nothing
+
+    -- The section this line would be an entry of.
+    openSection = case break isSectionName (reverse earlier) of
+        (since, t : _) | not (any (\x -> isHttp x || isBody x) since) -> sectionName t
+        _ -> Nothing
+      where
+        earlier = filter ((< stopLine) . lineOf) itemTokens
+        isSectionName t = sectionName t /= Nothing && sectionName t /= Just "Asserts"
+
     -- A [Name] line, then no entry but something that can't be one.
     -- [Asserts] may be empty.
     emptySection = case filter (not . isNewline) (reverse before) of
@@ -247,6 +281,10 @@ explain src before rest stop (stopLine, stopCol)
         | ended = here (m <> " needs a URL") ("write it on the same line: " <> m <> " http://localhost:8080/path")
         | "{" `Text.isPrefixOf` word =
             here "this isn't a template" "a variable in a URL is written {{NAME}}"
+        | Just noSlashes <- Text.stripPrefix "http:" bare, not ("//" `Text.isPrefixOf` noSlashes) =
+            here "a URL starts with http:// or https://" ("write " <> m <> " http://" <> Text.dropWhile (== '/') noSlashes)
+        | Just noSlashes <- Text.stripPrefix "https:" bare, not ("//" `Text.isPrefixOf` noSlashes) =
+            here "a URL starts with http:// or https://" ("write " <> m <> " https://" <> Text.dropWhile (== '/') noSlashes)
         | "/" `Text.isPrefixOf` bare =
             here "the URL has no host" ("write " <> m <> " http://localhost:8080" <> bare)
         | "http://" `Text.isPrefixOf` bare || "https://" `Text.isPrefixOf` bare =
@@ -268,6 +306,47 @@ explain src before rest stop (stopLine, stopCol)
         (QUOTED _ _ : _) | not (isHeaderLine onLine) ->
             here "this name has no request" "write 'METHOD URL' on the line below the name"
         _ -> here "this line isn't complete" requestShape
+
+-- | Why the lexer doesn't read a word as a name in a section, if it doesn't.
+nameProblem :: Text -> Text -> Maybe Text
+nameProblem section name = case Text.uncons name of
+    Nothing -> Just "it is empty"
+    Just (c, _) | section `elem` ["Form", "Query", "MultipartFormData"] -> case Text.find (`elem` (" \t={}" :: String)) name of
+        Just bad -> Just ("it has " <> shownChar bad)
+        Nothing | c `elem` ("[#\"`>\\" :: String) -> Just ("it starts with " <> shownChar c)
+                | otherwise -> Nothing
+    _ | Just c <- Text.find (not . inName) name -> Just ("it has " <> shownChar c)
+    Just (c, _) | not (isLetter c || c == '_') -> Just ("it starts with " <> shownChar c)
+    _ | Text.toUpper name `elem` methods || name `elem` words' -> Just "that word is reserved"
+    _ -> Nothing
+  where
+    isLetter c = isAscii c && isAlpha c
+    inName c = isLetter c || isDigit c || c `elem` ("-_" :: String)
+    shownChar c
+        | c == ' ' = "a space"
+        | isPrint c = "'" <> Text.singleton c <> "'"
+        | otherwise = "a control character"
+    words' = ["then", "HTTP", "FormParams"] ++ requestSections ++ responseSections
+
+-- | How to send an entry whose name a section can't hold.
+otherWay :: Text -> Text -> Text -> Text
+otherWay section name value = case section of
+    "Query" -> "put it in the URL, as in ?" <> pair
+    "Form" -> "in place of [Form], send the header Content-Type: application/x-www-form-urlencoded and the body `"
+        <> pair <> "`, with '&' between fields"
+    "Cookies" -> "send it in a header, as in Cookie: " <> name <> "=" <> brief value
+    "MultipartFormData" -> "a part's name can't have a space, '=', '{' or '}' so far, or start with '[' or '#'"
+    _ -> "use letters, digits, '-' and '_', and start with a letter or '_'"
+  where
+    pair = encodeAround name <> "=" <> brief (encodeAround value)
+    brief v = if Text.length v > 60 then "..." else v
+    encoded = TE.decodeUtf8With lenientDecode . urlEncode True . TE.encodeUtf8
+    -- {{NAME}} stays a template.
+    encodeAround v = case Text.breakOn "{{" v of
+        (before, rest)
+            | (inner, after) <- Text.breakOn "}}" rest, not (Text.null after) ->
+                encoded before <> inner <> "}}" <> encodeAround (Text.drop 2 after)
+            | otherwise -> encoded v
 
 requestShape :: Text
 requestShape = "a script is 'METHOD URL', then headers, [Sections] and a body, then 'HTTP 200'"

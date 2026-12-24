@@ -132,11 +132,16 @@ parseTests = testGroup "accepted subset"
         assertEqual "body" [DataStdin [Lit "{\"a\": \"$X\"}\n"]] (crData req)
     , testCase "<<- strips leading tabs, including on the delimiter" $ do
         CurlSnippet _ req <- parsed "curl -d @- http://x/ <<-EOF\n\t{\"a\": 1}\n\tEOF\n"
-        assertEqual "body" [DataStdin [Lit "{\"a\": 1}\n"]] (crData req)
+        assertEqual "body" [DataStdin [Lit "{\"a\": 1}"]] (crData req)
     , testCase "comments, blank lines, CRLF and continuations are fine" $ do
         CurlSnippet _ req <- parsed "# send it\r\n\r\ncurl \\\r\n  -s -S \\\r\n  http://x/a # trailing\r\n"
         assertEqual "url" [Lit "http://x/a"] (crUrl req)
         assertEqual "method" "GET" (crMethod req)
+    , testCase "$'...' escapes" $ do
+        CurlSnippet _ req <- parsed "curl -d $'a\\n\\t\\'\\x41\\101\\u00e9\\q'\"b\" http://x/\n"
+        assertEqual "body" [DataPieces [Lit "a\n\t'AA\233\\qb"]] (crData req)
+    , rejects "curl -d $'\\xff' http://x/\n" (1, 11) "isn't supported"
+    , rejects "curl -d $'a http://x/\n" (1, 9) "unterminated"
     , testCase "flag spellings" $ do
         CurlSnippet _ req <- parsed "curl --request=PUT --header='A: 1' --data-raw '@x' --url http://x/\n"
         assertEqual "method" "PUT" (crMethod req)

@@ -120,9 +120,9 @@ phase0Tests = testGroup "phase 0"
       let body = "{\n  \"a\" :  1 ,\"b\": \"{ not mustache }\"\n}"
       out <- renderJsonBody bodyEnv body
       assertEqual "unchanged" body out
-  , testCase "renderBody: a body that is one template is a string value's text" $ do
+  , testCase "renderBody: a body that is one template is a string value's text, between the same blanks" $ do
       out <- renderBody bodyEnv "  {{ S }}\n"
-      assertEqual "raw" tricky out
+      assertEqual "raw" ("  " <> tricky <> "\n") out
   , testCase "renderBody: a body that is one template is any other value's JSON" $ do
       o <- renderBody bodyEnv "{{O}}"
       assertEqual "o" (Just (Aeson.object ["k" Aeson..= ("v" :: Text.Text)])) (Aeson.decodeStrict (TE.encodeUtf8 o))

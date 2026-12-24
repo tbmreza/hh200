@@ -13,17 +13,20 @@ module Hh200.Http
   , loadCaStore
   , tlsWarnings
   , httpLbs
+  , withResponse
   , getStatus
   ) where
 
 import           Control.Exception (SomeException, throwIO, try)
+import           Control.Monad (join)
 import qualified Network.HTTP.Client as HC
+import qualified Network.HTTP.Client.Internal as HCI (getRedirectedRequest)
 import qualified Network.HTTP.Client.TLS as HCT
 import qualified Network.Connection as NC
 import qualified Network.TLS as TLS
 import           Data.X509.CertificateStore (CertificateStore, readCertificateStore)
 import           System.X509 (getSystemCertificateStore)
-import           Network.HTTP.Types.Status (Status)
+import           Network.HTTP.Types.Status (Status, statusCode)
 import qualified Data.ByteString.Lazy as LBS
 import           Data.Text (Text)
 import qualified Data.Text as Text
@@ -107,7 +110,40 @@ tlsWarnings opts =
     | tlsInsecure opts ]
 
 httpLbs :: Request -> Manager -> IO Response
-httpLbs = HC.httpLbs
+httpLbs req manager = withResponse req manager $ \resp ->
+    (\chunks -> LBS.fromChunks chunks <$ resp) <$> HC.brConsume (HC.responseBody resp)
+
+-- | Send a request, following redirects, and use the response while its body
+-- arrives.
+--
+-- http-client turns any method into a GET on a 302, so a redirected PUT would
+-- pass without updating anything. Only POST may change that way (RFC 9110,
+-- 15.4.3), so for the other methods the redirects are followed here.
+withResponse :: Request -> Manager -> (HC.Response HC.BodyReader -> IO a) -> IO a
+withResponse req manager use
+    | HC.method req `elem` ["GET", "POST"] = HC.withResponse req manager use
+    | otherwise = go (HC.redirectCount req) req { HC.redirectCount = 0 }
+  where
+    go left r = join $ HC.withResponse r manager $ \resp -> case redirected r resp of
+        Just next | HC.redirectCount req > 0 ->
+            if left <= 0
+                then throwIO (HC.HttpExceptionRequest req (HC.TooManyRedirects []))
+                else do
+                    -- A short body is read, so the connection can be reused.
+                    _ <- HC.brReadSome (HC.responseBody resp) 1024
+                    pure (go (left - 1) next)
+        _ -> pure <$> use resp
+
+    redirected r resp = keepMethod <$>
+        HCI.getRedirectedRequest req r (HC.responseHeaders resp) (HC.responseCookieJar resp) code
+      where
+        code = statusCode (HC.responseStatus resp)
+        keepMethod next
+            | code == 302 || (code == 303 && HC.method r == "HEAD") = next
+                { HC.method = HC.method r
+                , HC.requestBody = HC.requestBody r
+                , HC.requestHeaders = [ h | h@(k, _) <- HC.requestHeaders r, k == "Content-Type" ] ++ HC.requestHeaders next }
+            | otherwise = next
 
 getStatus :: Response -> Status
 getStatus = HC.responseStatus

@@ -14,6 +14,13 @@ tokens :-
     $newline  { endOfLine }
     \\n       { endOfLine }
 
+    -- A name in [Form], [Query] or [MultipartFormData] is whatever the server calls it
+    -- (@user.name@, @filter[a]@, @$top@, @options@), up to the colon. Without
+    -- "=", so that @to=https://x@ stays an error, and without braces, which
+    -- are templates only in values.
+    <entries> [$printable # [$white \: = \{ \} \[ \# \" \` > \\]] [$printable # [$white \: = \{ \}]]* / { beforeColon }
+              { tok (\p s -> IDENTIFIER p s) }
+
     [Gg][Ee][Tt]
   | [Pp][Oo][Ss][Tt]
   | [Pp][Uu][Tt]
@@ -24,28 +31,28 @@ tokens :-
   | [Tt][Rr][Aa][Cc][Ee]
   | [Cc][Oo][Nn][Nn][Ee][Cc][Tt]  { afterMethod }
 
-    \{       { tokBraceEnclosed }
-    \`\`\`   { tokFencedText }
+    \{       { endEntries tokBraceEnclosed }
+    \`\`\`   { endEntries tokFencedText }
     -- A one-line text body, @`a=1`@, sent without a newline. "```" is longer
     -- than "``", so a fence still wins.
-    \` [$printable # \`]* \`  { tokInlineText }
+    \` [$printable # \`]* \`  { endEntries tokInlineText }
     \}       { tok (\p _ -> BRACE_CLS p) }
     \(       { tok (\p _ -> PAREN_OPN p) }
     \)       { tok (\p _ -> PAREN_CLS p) }
-    \[       { tok (\p _ -> LIST_OPN p) }
+    \[       { endEntries (tok (\p _ -> LIST_OPN p)) }
     \]       { tok (\p _ -> LIST_CLS p) }
     :        { tok (\p _ -> COLON p) }
     \"       { tok (\p _ -> QUOTE p) }
 
 
     then     { tok (\p _ -> KW_THEN p) }
-    HTTP     { tok (\p _ -> KW_HTTP p) }
+    HTTP     { endEntries (tok (\p _ -> KW_HTTP p)) }
 
     Configs           { tok (\p _ -> KW_CONFIGS p) }
-    Query             { tok (\p _ -> KW_QUERY p) }
-    FormParams        { tok (\p _ -> KW_FORM p) }
-    Form              { tok (\p _ -> KW_FORM p) }
-    MultipartFormData { tok (\p _ -> KW_MULTIPART p) }
+    Query             { startEntries (\p -> KW_QUERY p) }
+    FormParams        { startEntries (\p -> KW_FORM p) }
+    Form              { startEntries (\p -> KW_FORM p) }
+    MultipartFormData { startEntries (\p -> KW_MULTIPART p) }
     Cookies           { tok (\p _ -> KW_COOKIES p) }
     Vars              { tok (\p _ -> KW_VARS p) }
 
@@ -55,7 +62,9 @@ tokens :-
     $digit+  { tok (\p s -> DIGITS p s) }
     [\.\/=]  { tok (\p _ -> SEP p) }
 
-    http [$printable # [$newline $white \#]]+   { urlTok }
+    -- Not any word in http: @http-referer: x@ is a header.
+    http s? :\/\/ [$printable # [$newline $white \#]]*  { urlTok }
+    http s? \{\{ [$printable # [$newline $white \#]]*   { urlTok }
 
     -- Right after a method, a URL can also start with a template, as in
     -- @GET {{BASE}}/x@. Only there: elsewhere a line starting with @{@ is a
@@ -66,7 +75,7 @@ tokens :-
     [$alpha \_] [$alpha $digit \- \_]*  { tok (\p s -> IDENTIFIER p s) }
 
     \" [$printable # \"]* \"  { tok (\p s -> QUOTED p s) }
-    \$ $printable+            { tok (\p s -> JSONPATH p s) }
+    <0> \$ $printable+        { tok (\p s -> JSONPATH p s) }
     : $printable+             { tok (\p s -> RHS p s) }
 
     > $printable+   { tok (\p s -> LINE p (drop 1 s)) }
@@ -85,7 +94,21 @@ urlTok :: AlexInput -> Int -> Alex Token
 urlTok inp len = alexSetStartCode 0 >> tok (\p s -> URL p s) inp len
 
 endOfLine :: AlexInput -> Int -> Alex Token
-endOfLine inp len = alexSetStartCode 0 >> tok (\p _ -> LN p) inp len
+endOfLine inp len = do
+    sc <- alexGetStartCode
+    if sc == url then alexSetStartCode 0 else pure ()
+    tok (\p _ -> LN p) inp len
+
+-- | @[Form]@, @[Query]@ and @[MultipartFormData]@ put the lexer in the @entries@ start code, up to
+-- the next section, body, request or @HTTP@ line.
+startEntries :: (AlexPosn -> Token) -> AlexInput -> Int -> Alex Token
+startEntries t inp len = alexSetStartCode entries >> tok (\p _ -> t p) inp len
+
+endEntries :: (AlexInput -> Int -> Alex Token) -> AlexInput -> Int -> Alex Token
+endEntries action inp len = alexSetStartCode 0 >> action inp len
+
+beforeColon :: user -> AlexInput -> Int -> AlexInput -> Bool
+beforeColon _ _ _ (_, _, _, s) = take 1 (dropWhile (`elem` " \t") s) == ":"
 
 -- (auto) tokBraceEnclosed, scanBalanced, advancePos  acquire by supporting nested json objects
 tokBraceEnclosed :: AlexInput -> Int -> Alex Token

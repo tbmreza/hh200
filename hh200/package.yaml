@@ -183,6 +183,7 @@ tests:
     - TokenBucketWorkerPoolSpec
     - ValidateSpec
     - VersionSpec
+    - WireSpec
 
 benchmarks:
   # Concurrent connections per process; see ROADMAP.md. Run with

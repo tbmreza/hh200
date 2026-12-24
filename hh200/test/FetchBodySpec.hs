@@ -188,6 +188,18 @@ spec = testGroup "fetchBody (hh200 -o)"
         failsSaying "GET http://127.0.0.1:PORT/?q=[2]\n"
             [ "error: GET http://127.0.0.1:PORT/?q=[2]: invalid URL \"http://127.0.0.1:PORT/?q=[2]\": Invalid URL (nothing was sent; write special characters percent-encoded, such as %5B for [)" ]
 
+    , testCase "multipart names are sent as written, with a double quote escaped" $
+        withServer $ \port -> do
+            got <- fetch port "POST http://127.0.0.1:PORT/raw\n[MultipartFormData]\nuser[avatar]: x\na\"b.c: y\n"
+            let names = [ BS.takeWhile (/= 13) (BS.drop 5 (snd (BS.breakSubstring "name=" l)))
+                        | l <- maybe [] (BS.split 10 . BL.toStrict) got, "Content-Disposition" `BS.isPrefixOf` l ]
+            assertEqual "names" ["\"user[avatar]\"", "\"a%22b.c\""] names
+
+    , testCase "a multipart request keeps the script's method" $
+        withServer $ \port -> do
+            got <- fetch port "PUT http://127.0.0.1:PORT/raw\n[MultipartFormData]\na: x\n"
+            assertEqual "body" (Just "put") got
+
     , testCase "a missing multipart file is one line, without a backtrace" $
         failsSaying "POST http://127.0.0.1:PORT/\n[MultipartFormData]\nf: file,no-such.txt\n"
             [ "error: no-such.txt: withBinaryFile: does not exist (No such file or directory)" ]
@@ -237,6 +249,8 @@ withServer act = withTestDb False $ testWithApplication (S.scottyApp app) act
         S.get "/headers" $ do
             hs <- Wai.requestHeaders <$> S.request
             S.raw (BL.fromStrict (BS.intercalate "," (sort (map (CI.foldedCase . fst) hs))))
+        S.put "/raw" $ S.raw "put"
+        S.post "/raw" $ S.body >>= S.raw
         S.get "/redir" $ S.redirect "/script"
         S.get "/missing" $ S.status status404 >> S.raw "echo not-found\n"
 

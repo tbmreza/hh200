@@ -19,6 +19,8 @@ import           Data.Word (Word8)
 import qualified Network.HTTP.Client as HC
 import           System.Timeout (timeout)
 
+import           Hh200.Http (withResponse)
+
 -- | How reading stopped. The numbers are the events that arrived.
 data Outcome = Enough | Ended Int | TimedOut Int
     deriving (Eq, Show)
@@ -39,7 +41,7 @@ readEvents wanted micros req manager = do
                 modifyIORef' chunks (maybe chunk (`BS.take` chunk) end :)
                 writeIORef count (seen scan')
                 if isJust end then pure Enough else loop reader scan'
-    finished <- timeout micros $ HC.withResponse uncompressed manager $ \resp -> do
+    finished <- timeout micros $ withResponse uncompressed manager $ \resp -> do
         writeIORef arrived (Just ("" <$ resp))
         loop (HC.responseBody resp) newScan
     outcome <- maybe (TimedOut <$> readIORef count) pure finished

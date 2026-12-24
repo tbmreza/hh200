@@ -26,11 +26,20 @@ response  := ["HTTP" codes newline] [headers] [squares] [body] newline
   `[Vars]`, `[Captures]` or `[Configs]` value or an expected response header,
   where one pair only delimits it (expect a quoted one with `ETag: ""abc""`). A
   name repeated in `[Vars]` or `[Captures]` takes its last value.
+- A name in `[Query]`, `[Form]` or `[MultipartFormData]` can be anything without spaces, `=`, `{` and `}`
+  that doesn't start with `[`, `#`, `"`, a backtick, `>` or `\`: `user.name`,
+  `filter[a]`, `$top`. It is percent-encoded, except in `[MultipartFormData]`, where
+  only a `"` is (`%22`). In other sections and in headers,
+  names are letters, digits, `-` and `_`, and method names and section names
+  are reserved.
+- Each section is written once per item, and a request has one body: `[Form]`,
+  `[MultipartFormData]` or `body`.
 - A response `body` is a subset of the JSON to expect; `null` matches only
   `null`.
 - Redirects are followed, unless `codes` names one (301, 302, 303, 307, 308):
   then the response is the redirect itself, so `HTTP 302` with `Location: /new`
-  checks where it points. A followed one to another host goes without `Authorization`,
+  checks where it points. The method stays the same, except that a 303, or a 302
+  after a `POST`, is followed with a `GET`. A followed one to another host goes without `Authorization`,
   `Cookie` and the other credential headers (names ending in `api-key`,
   `-token`, `-secret`).
 - `body` is a JSON `{ ... }` object, or text: see [Text bodies](#text-bodies).

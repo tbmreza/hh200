@@ -17,6 +17,24 @@ and this project adheres to the
   second expected an empty header named `OK`.
 - A script that expects a redirect (`HTTP 302`) gets the redirect itself. It used to be followed
   first, so such a check could never pass.
+- A header or field whose name starts with `http`, such as `http-referer: https://a.example`, is no
+  longer read as a second request.
+- Requests go out as the script says in more cases. Before:
+  - `[MultipartFormData]` was always sent as a `POST`, and with two `Content-Type` headers if the
+    script had one. The script's type now gets the boundary.
+  - `post http://...` was sent with a lowercase method.
+  - `[Cookies]` and a `Cookie` header went out as two headers.
+  - A 302 turned any method into a `GET`, so a redirected `PUT` passed without updating anything.
+    Now only a `POST` changes.
+  - A fenced body with only `{{NAME}}` lost its last line break.
+- These are compile errors, as only one part was sent or checked: two bodies in one request (`[Form]`
+  with a JSON body, say), and a section given twice.
+- `--curl` reads `-dVALUE` as a `POST` and `$'...'` escapes, and joins the lines that `-d @-` reads, as
+  curl does. `--emit-hhs` refuses a header `.hhs` can't hold, such as `options`.
+- `note:` with nothing after the colon is an empty value; it was a compile error without a trailing space.
+- `[Form]`, `[Query]` and `[MultipartFormData]` take names such as `user.name`, `filter[a]`, `$top` and
+  `options`. Only spaces, `=`, `{` and `}` can't be in one. In any section, an unsupported name gets an error that says what is
+  wrong with it, and a hint.
 - `[Configs]` `events: 3` reads that many server-sent events, then closes the connection and runs the
   checks, so a stream that never ends can be tested. It asks for no compression, unless the script
   sets `Accept-Encoding`.

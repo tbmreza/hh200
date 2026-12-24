@@ -16,6 +16,7 @@ import           System.Directory (doesFileExist)
 import           System.Process (readProcess)
 import qualified System.Info as Info
 
+import           Control.Applicative ((<|>))
 import           Control.Monad.Trans.Except (runExceptT)
 import           Control.Exception (try, IOException)
 
@@ -33,7 +34,7 @@ import Hh200.Types (Script(..), HostInfo(..), Snippet(..), defaultHostInfo, SrcP
 import           L ( Alex, AlexPosn (..), AlexUserState (..), LexError (..), Token (..)
                   , alexGetUserState, alexMonadScan, alexScanTokens, alexSetUserState, getPos, lexErrorMsg, runAlex, tokenSpan )
 import           P (ParseFailure (..), parse, stripRhs)
-import           Hh200.Diagnose (diagnoseLexError, diagnoseParseFailure, renderDiagnostic)
+import           Hh200.Diagnose (diagnoseLexError, diagnoseParseFailure, isBody, isHttp, renderDiagnostic, sectionName)
 
 
 gatherHostInfo :: IO HostInfo
@@ -160,9 +161,35 @@ parseTokens tokens = do
     res <- runExceptT (parse tokens)
     pure $ case res of
         Left e -> Left e
-        Right s -> case configProblem tokens of
+        Right s -> case configProblem tokens <|> clashingParts tokens of
             Just e -> Left e
             Nothing -> Right (s { index = buildIndex tokens })
+
+-- | A section given twice in one item, or two parts that would each be the
+-- request's body. Only one could be sent, or checked.
+clashingParts :: [Token] -> Maybe ParseFailure
+clashingParts = go []
+  where
+    go seen tokens = case tokens of
+        URL _ _ : rest -> go [] rest
+        open@(LIST_OPN _) : t : rest | Just name <- sectionName t ->
+            if name `elem` seen
+                then Just (Refused open ("[" <> name <> "] is given twice")
+                    ("write all its entries under one [" <> name <> "]"))
+                else case [ b | name `elem` bodySections, b <- seen, b `elem` bodySections ] of
+                    b : _ -> Just (Refused open ("[" <> name <> "] and [" <> b <> "] can't both be the body")
+                        "a request has one body; [MultipartFormData] takes text fields too")
+                    [] -> go (name : seen) rest
+        t : rest
+            -- What follows is the expected response.
+            | isHttp t -> go ("HTTP" : seen) rest
+            | isBody t, not (any (`elem` ["HTTP", "Captures", "Asserts"]) seen)
+            , b : _ <- filter (`elem` bodySections) seen ->
+                Just (Refused t ("this body and [" <> b <> "] can't both be sent")
+                    "a request has one body; to expect this in the response, write HTTP 200 above it")
+            | otherwise -> go seen rest
+        [] -> Nothing
+    bodySections = ["Form", "MultipartFormData"]
 
 -- | The first @[Configs]@ entry that isn't a setting, or whose value isn't
 -- one. The parser drops the positions this needs.

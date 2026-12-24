@@ -36,13 +36,14 @@ module Hh200.Curl
     ) where
 
 import           Control.Monad (foldM, forM, unless, when)
-import           Data.Char (isAlpha, isAlphaNum, isSpace)
+import           Data.Char (digitToInt, isAlpha, isAlphaNum, isHexDigit, isOctDigit, isSpace)
 import           Data.List (intercalate, isInfixOf, isPrefixOf, sortOn)
 import           Data.Maybe (fromMaybe, isJust, listToMaybe)
 import           Data.Text (Text)
 import qualified Data.Text as Text
 
 import qualified BEL
+import           Hh200.Diagnose (nameProblem)
 import           Hh200.Template (Syntax (..), toSource)
 import           Hh200.Types
 
@@ -288,6 +289,10 @@ word = loop []
         | c == '"' = do
             (ps, r) <- dquote p rest []
             loop (reverse ps ++ acc) r
+        | c == '$', (('\'', _) : r) <- rest = do
+            (t, r') <- ansiC p r
+            loop (WLit t : acc) r'
+        | c == '$', (('"', _) : _) <- rest = loop acc rest
         | c == '$' = do
             (piece, r) <- dollar p rest
             loop (piece : acc) r
@@ -305,6 +310,33 @@ word = loop []
         dquote open r' (piece : acc)
     dquote _ (('`', p) : _) _ = Left (p, opMessage "`")
     dquote open ((x, _) : r) acc = dquote open r (WLit [x] : acc)
+
+-- | The text of bash's @$'...'@, after the opening quote. Escapes that name
+-- raw bytes above ASCII, which text can't hold, are refused.
+ansiC :: SrcPos -> [PChar] -> LexResult (String, [PChar])
+ansiC open = go []
+  where
+    go _ [] = Left (open, "unterminated $'")
+    go acc (('\'', _) : r) = Right (reverse acc, r)
+    go acc (('\\', p) : (x, _) : r)
+        | Just c <- lookup x simple = go (c : acc) r
+        | x == 'x' = code p isHexDigit 16 2 '\x7f' r acc
+        | x == 'u' = code p isHexDigit 16 4 maxBound r acc
+        | x == 'U' = code p isHexDigit 16 8 maxBound r acc
+        | isOctDigit x = code p isOctDigit 8 3 '\x7f' ((x, p) : r) acc
+        | x == 'c' = Left (p, "\\c in $'...' isn't supported")
+        | otherwise = go (x : '\\' : acc) r
+    go acc ((c, _) : r) = go (c : acc) r
+
+    simple = [ ('n', '\n'), ('t', '\t'), ('r', '\r'), ('a', '\a'), ('b', '\b'), ('f', '\f'), ('v', '\v')
+             , ('e', '\ESC'), ('E', '\ESC'), ('\\', '\\'), ('\'', '\''), ('"', '"'), ('?', '?') ]
+
+    code p isDigit' base most highest r acc =
+        let digits = takeWhile isDigit' (take most (map fst r))
+            n = foldl (\sofar d -> sofar * base + digitToInt d) 0 digits
+        in if null digits || n < 1 || n > fromEnum (highest :: Char)
+            then Left (p, "this escape in $'...' isn't supported; write the character itself, or \\uHHHH")
+            else go (toEnum n : acc) (drop (length digits) r)
 
 -- | After a @$@: a reference, a command substitution, or a literal @$@.
 dollar :: SrcPos -> [PChar] -> LexResult (WPiece, [PChar])
@@ -487,13 +519,13 @@ interpretCurl curlPos args docs = do
         Left (curlPos, "a heredoc is only read as the body of --data-binary @-")
     when (length docs > 1) $
         Left (curlPos, "only one heredoc is supported")
-    let flagWords = map (renderFlat . snd) args
-        stdinBody = case docs of
-            (d : _) -> d
+    let stdinBody = case docs of
+            (d : _) | stStdinJoined st -> [ joinLines piece | piece <- d ]
+                    | otherwise -> d
             [] -> []
         datas = [ case d of DataStdin _ -> DataStdin stdinBody; other -> other | d <- reverse (stData st) ]
     Right CurlRequest
-        { crMethod = fromMaybe (curlMethod flagWords) (stMethod st)
+        { crMethod = fromMaybe (if null datas then "GET" else "POST") (stMethod st)
         , crUrl = url
         , crHeaders = reverse (stHeaders st)
         , crData = datas
@@ -504,7 +536,12 @@ interpretCurl curlPos args docs = do
     toPiece (WRef n) = Ref n
     toPiece (WSubst _ s) = Lit s
 
-    initial = St Nothing Nothing [] [] False False
+    initial = St Nothing Nothing [] [] False False False
+
+    -- -d removes the line breaks of what it reads; --data-binary keeps them.
+    joinLines piece = case piece of
+        Lit t -> Lit (filter (`notElem` ("\r\n" :: String)) t)
+        Ref n -> Ref n
 
     go [] st = Right st
     go ((p, w) : rest) st = case literal w of
@@ -568,6 +605,7 @@ interpretCurl curlPos args docs = do
         when (isStdin src && stStdinUsed st) $ Left (p, "@- is given twice")
         Right st { stData = src : stData st
                  , stStdinUsed = stStdinUsed st || isStdin src
+                 , stStdinJoined = stStdinJoined st || (isStdin src && f `elem` ["-d", "--data", "--data-ascii"])
                  , stJson = stJson st || f == "--json" }
     isStdin (DataStdin _) = True
     isStdin _ = False
@@ -590,14 +628,9 @@ data St = St
     , stHeaders   :: [(String, [Piece])]  -- reversed
     , stData      :: [DataSource]         -- reversed
     , stStdinUsed :: Bool
+    , stStdinJoined :: Bool                -- ^ read by @-d@, not @--data-binary@
     , stJson      :: Bool
     }
-
-renderFlat :: [WPiece] -> String
-renderFlat = concatMap (\x -> case x of
-    WLit t -> t
-    WRef n -> "$" ++ n
-    WSubst _ s -> "$(" ++ s ++ ")")
 
 -- ---------------------------------------------------------------------------
 -- Lowering
@@ -708,10 +741,15 @@ emitHhs ci = do
     unless ("http" `Text.isPrefixOf` url || "{{" `Text.isPrefixOf` url) $
         Left ("the URL " <> url <> " doesn't start with http or a template, which .hhs requires; run the snippet with --curl instead")
     bodyLines <- textBodyLines (rqBody rs)
+    when (Text.toUpper (rqMethod rs) /= rqMethod rs) $
+        Left ("the method " <> rqMethod rs <> " isn't in capitals, and .hhs always sends it so; run the snippet with --curl instead")
     let RhsDict hs = rqHeaders rs
+        header (k, v) = case nameProblem "" k of
+            Just reason -> Left ("the header " <> k <> " can't be written in .hhs (" <> reason <> "); run the snippet with --curl instead")
+            Nothing -> line (k, v)
         line (k, v) = maybe (Left (k <> " has a '{' right before a variable, which .hhs can't write; run the snippet with --curl instead"))
                             (Right . ((k <> ": ") <>)) (toSource Plain v)
-    headerLines <- mapM line (sortOn fst hs)
+    headerLines <- mapM header (sortOn fst hs)
     varLines <- case sqVars (rqSquares rs) of
         Just (RequestSquareVars (RhsDict d)) | not (null d) -> ("[Vars]" :) <$> mapM line (sortOn fst d)
         _ -> Right []

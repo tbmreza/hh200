@@ -150,6 +150,7 @@ test-suite hh200-test
       TokenBucketWorkerPoolSpec
       ValidateSpec
       VersionSpec
+      WireSpec
   hs-source-dirs:
       test
   ghc-options: -Wall -Wcompat -Widentities -Wincomplete-record-updates -Wincomplete-uni-patterns -Wmissing-export-lists -Wmissing-home-modules -Wpartial-fields -Wredundant-constraints -threaded -rtsopts -with-rtsopts=-N

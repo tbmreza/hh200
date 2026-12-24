@@ -71,6 +71,26 @@ wholeCases =
         , "  2 | Content-Type application/json"
         , "    |              ^"
         , headerHint ] )
+    , ( "POST http://x/\n[Form]\nid: 1\nuser name: ann b"
+      , [ "<call>:4:1: error: 'user name' can't be a name in [Form]: it has a space"
+        , "  4 | user name: ann b"
+        , "    | ^"
+        , "  hint: in place of [Form], send the header Content-Type: application/x-www-form-urlencoded and the body `user%20name=ann%20b`, with '&' between fields" ] )
+    , ( "GET http://x/\n[Query]\n{{K}}[a]: {{X}} b"
+      , [ "<call>:3:1: error: '{{K}}[a]' can't be a name in [Query]: it has '{'"
+        , "  3 | {{K}}[a]: {{X}} b"
+        , "    | ^"
+        , "  hint: put it in the URL, as in ?{{K}}%5Ba%5D={{X}}%20b" ] )
+    , ( "GET http://x/\n[Query]\n\"q\": 1"
+      , [ "<call>:3:1: error: '\"q\"' can't be a name in [Query]: names aren't quoted"
+        , "  3 | \"q\": 1"
+        , "    | ^"
+        , "  hint: write q: 1" ] )
+    , ( "GET http://x/\n[Form]\nq=1"
+      , [ "<call>:3:2: error: expected ':' after the name"
+        , "  3 | q=1"
+        , "    |  ^"
+        , "  hint: entries are written 'name: value'" ] )
     , ( "GET 127.0.0.1:9999/a"
       , [ "<call>:1:5: error: a URL starts with http:// or https://"
         , "  1 | GET 127.0.0.1:9999/a"
@@ -143,6 +163,22 @@ briefCases =
     , ("POST http://x/\n{\"a\":1}}", "2:8", "this '}' has no matching '{'")
     , ("GET http://x/\nHTTP 200\n[Asserts]\njsonpath \"$.id\" == 5", "4:1", "an assert line starts with '>'")
     , ("GET http://x/\n[Configs]\nlocation: true", "3:1", "unknown setting \"location\"")
+    , ("GET http://x/\n[MultipartFormData]\na b: 1", "3:1", "'a b' can't be a name in [MultipartFormData]: it has a space")
+    -- Only one of them could be sent.
+    , ("POST http://x/\n[Form]\na: 1\n{\"b\": 2}", "4:1", "this body and [Form] can't both be sent")
+    , ("POST http://x/\n[MultipartFormData]\na: 1\n`b`", "4:1", "this body and [MultipartFormData] can't both be sent")
+    , ("POST http://x/\n[Form]\na: 1\n[MultipartFormData]\nb: 1", "4:1", "[MultipartFormData] and [Form] can't both be the body")
+    , ("POST http://x/\n[Form]\na: 1\n[Query]\nq: 1\n[FormParams]\nb: 1", "6:1", "[Form] is given twice")
+    , ("GET http://x/\n[Query]\na: 1\n[Query]\nb: 1", "4:1", "[Query] is given twice")
+    , ("GET http://x/\nHTTP 200\n[Asserts]\n>1 == 1\n[Asserts]\n>1 == 2", "5:1", "[Asserts] is given twice")
+    , ("GET http://x/\n[Vars]\noptions: 1", "3:1", "'options' can't be a name in [Vars]: that word is reserved")
+    , ("GET http://x/\n[Vars]\nok: 1\nHTTP: 1", "4:1", "'HTTP' can't be a name in [Vars]: that word is reserved")
+    , ("GET http://x/\n[Vars]\n1st: 1", "3:1", "'1st' can't be a name in [Vars]: it starts with '1'")
+    , ("GET http://x/\n[Form]\nto=https://a.example", "3:3", "expected ':' after the name")
+    , ("GET http://x/\n[Form]\nid: 1\n[Vars]\na.b: 1", "5:1", "'a.b' can't be a name in [Vars]: it has '.'")
+    , ("GET http://x/\n[Cookies]\na.b: 1", "3:1", "'a.b' can't be a name in [Cookies]: it has '.'")
+    , ("GET http://x/\n[Form]\nid: 1\nHTTP 200\nX.Y: 1", "5:2", "expected ':' after the header name")
+    , ("GET http:/x/a", "1:5", "a URL starts with http:// or https://")
     , ("GET http://x/\n[Configs]\ntimeout: 60", "3:10", "not a duration")
     , ("GET http://x/\n[Configs]\ntimeout: 0s", "3:10", "not a duration")
     , ("GET http://x/\n[Configs]\ntimeout: 99999999999999999999m", "3:10", "not a duration")

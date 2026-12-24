@@ -26,6 +26,8 @@ spec = testGroup "Scanner and Parser"
   , testScanner_lrInvalid
   , testScanner_lrResponseOrder
   , testScanner_lrRequestConfigs
+  , testScanner_namesInHttp
+  , testScanner_entryNames
   , testScanner_vars
   , testScanner_templatedUrl
   , testScanner_itemNames
@@ -122,6 +124,36 @@ testScanner_lrResponseOrder = testGroup "lexer and parser for response block ord
     responseSquares src = do
         ci <- onlyItem src
         maybe (assertFailure "Should have response spec") assertResponseSquares (Hh.ciResponseSpec ci)
+
+testScanner_namesInHttp :: TestTree
+testScanner_namesInHttp = testCase "a header or field named http... isn't a second request" $ do
+    rs <- Hh.ciRequestSpec <$> onlyItem "POST http://localhost\nhttp-referer: https://a.example\n[Form]\nhttp_ref:\nhttps: 1\n"
+    let Hh.RhsDict headers = Hh.rqHeaders rs
+    assertEqual "headers" ["http-referer"] (map fst headers)
+    case Hh.sqForm (Hh.rqSquares rs) of
+        Just (Hh.RequestSquareForm (Hh.RhsDict fields)) -> assertEqual "fields" ["http_ref", "https"] (map fst fields)
+        other -> assertFailure ("form: " ++ show other)
+
+testScanner_entryNames :: TestTree
+testScanner_entryNames = testCase "[Form], [Query] and [MultipartFormData] take any name, and end where they did" $ do
+    let names = ["user.name", "user[name]", "a[]", "$top", "options", "GET", "Form", "HTTP", "then", "1st", "5", "a/b", "\233", "ok"]
+        block = concatMap (++ ": x y\n") (map Text.unpack names)
+    items <- Hh.callItems <$> parsed (
+        "POST http://localhost\n[Query]\n" ++ block ++ "\n[Form]\n# comment: 1\n" ++ block ++ "options : z\n"
+        ++ "[Vars]\nV: 1\nHTTP 200\nX-A: 1\n\n"
+        ++ "POST http://localhost\n[Form]\na.b: 1\nGET http://localhost/two\nHTTP 201\n\n"
+        ++ "POST http://localhost\n[MultipartFormData]\n" ++ block ++ "[Vars]\nV: 1\n\n"
+        ++ "\"n\"\nPOST http://localhost\n[Query]\na.b: 1\n{ \"c.d\": 1 }\nHTTP 200\n")
+    let rqs = map Hh.ciRequestSpec items
+        dict sq = case sq of
+            Just (Hh.RequestSquareForm (Hh.RhsDict d)) -> map fst d
+            Just (Hh.RequestSquareQuery (Hh.RhsDict d)) -> map fst d
+            Just (Hh.RequestSquareMultipart (Hh.RhsDict d)) -> map fst d
+            _ -> []
+    assertEqual "multipart" [[], [], [], names, []] (map (dict . Hh.sqMultipart . Hh.rqSquares) rqs)
+    assertEqual "forms" [names ++ ["options"], ["a.b"], [], [], []] (map (dict . Hh.sqForm . Hh.rqSquares) rqs)
+    assertEqual "queries" [names, [], [], [], ["a.b"]] (map (dict . Hh.sqQuery . Hh.rqSquares) rqs)
+    assertEqual "body" "{ \"c.d\": 1 }" (Hh.rqBody (last rqs))
 
 testScanner_lrRequestConfigs :: TestTree
 testScanner_lrRequestConfigs = testCase "lexer and parser for request configs" $ do

@@ -56,6 +56,7 @@ import qualified Control.Monad.Trans.RWS.Strict as Tf
 
 import           Data.Traversable (for)
 import           Data.Char (isAlphaNum, isDigit, isSpace)
+import           Data.List (partition)
 import           Data.Either (partitionEithers)
 import           Data.Int (Int64)
 import           Data.Bifunctor (second)
@@ -161,14 +162,19 @@ data HhRequestBody =
   | RBRaw         BS.ByteString Text  -- raw body + content-type
 
 bodyPartToPart :: BodyPart -> HCMP.Part
-bodyPartToPart (BodyPartFile field fp) = partFileSource field fp
-bodyPartToPart (BodyPartText field val) = HCMP.partBS field (TE.encodeUtf8 val)
+bodyPartToPart (BodyPartFile field fp) = partFileSource (partName field) fp
+bodyPartToPart (BodyPartText field val) = HCMP.partBS (partName field) (TE.encodeUtf8 val)
+
+-- | A part's name is sent between double quotes; browsers escape one in the
+-- name like this too.
+partName :: Text -> Text
+partName = Text.replace "\"" "%22"
 
 applyBody :: HhRequestBody -> HI.Request -> IO HI.Request
 applyBody (RBMultipart parts) req =
-    -- Add form data to the Request. This sets a new requestBody, adds a content-type request header and changes the method to POST.
-
-    formDataBody (map bodyPartToPart parts) req
+    -- Sets the body and the Content-Type. formDataBody also changes the method
+    -- to POST; the script's stays.
+    (\r -> r { HC.method = HC.method req }) <$> formDataBody (map bodyPartToPart parts) req
 
 applyBody (RBJson v) req =
     pure $ setRequestBodyJSON v req
@@ -384,9 +390,14 @@ buildRequest mcc env CallItem { ciRequestSpec = spec@RequestSpec { rqMethod
     renderedForm <- renderRequestForm env formSq
     renderedCookies <- renderRequestCookies env cookiesSq
 
-    let allHeaders = renderedCookies ++ case mcc >>= courierName of
-            Nothing -> eHeaders
-            Just name -> (CaseInsensitive.mk "x-hh-vu", TE.encodeUtf8 name) : eHeaders
+    -- [Cookies] join a Cookie header: a request has only one (RFC 6265, 5.4).
+    let (cookieHeaders, otherHeaders) = partition ((== "Cookie") . fst) eHeaders
+        withCookies = case renderedCookies of
+            [] -> eHeaders
+            _ -> ("Cookie", BS.intercalate "; " (map snd (cookieHeaders ++ renderedCookies))) : otherHeaders
+        allHeaders = case mcc >>= courierName of
+            Nothing -> withCookies
+            Just name -> (CaseInsensitive.mk "x-hh-vu", TE.encodeUtf8 name) : withCookies
 
     built <- case multipartSq of
         Just (RequestSquareMultipart (RhsDict d)) -> handleMultipart req d allHeaders
@@ -415,8 +426,15 @@ buildRequest mcc env CallItem { ciRequestSpec = spec@RequestSpec { rqMethod
                 Nothing -> BodyPartText  { bpField = fieldName, bpValue = TE.decodeUtf8 bsValue }
         let eMultipart = RBMultipart bodyParts
         got <- applyBody eMultipart req
-        let existingHdrs = HC.requestHeaders got
-        pure $ got { HC.requestHeaders = existingHdrs ++ hs }
+        let (types, others) = partition ((== "Content-Type") . fst) hs
+            generated = HC.requestHeaders got
+            boundary = BS.concat [ snd (BS.breakSubstring "; boundary=" v) | ("Content-Type", v) <- generated ]
+            -- The script's own Content-Type gets the boundary, which it can't know.
+            headers = case types of
+                [] -> generated
+                (k, v) : _ | "multipart/" `BS.isPrefixOf` v -> [(k, fst (BS.breakSubstring ";" v) <> boundary)]
+                _ -> types
+        pure $ got { HC.requestHeaders = headers ++ others }
 
     handleBody :: HI.Request -> Text -> [(HeaderName, BS.ByteString)] -> IO HI.Request
     handleBody req renderedForm hs = do
@@ -938,12 +956,15 @@ renderRequestCookies _ _ = pure []
 -- looks like JSON goes through 'renderJsonBody', the rest 'renderTextBody'.
 renderBody :: BEL.Env -> Text -> IO Text
 renderBody env body = case loneTemplate body of
-    Just expr -> pure $ case BEL.evalText env (Text.strip expr) of
+    Just expr -> pure $ around $ case BEL.evalText env (Text.strip expr) of
         Aeson.String s -> s
         other -> jsonText other
     Nothing
         | Text.take 1 (Text.stripStart body) `elem` ["{", "["] -> renderJsonBody env body
         | otherwise -> renderTextBody env body
+  where
+    -- A fenced body ends with a line break, which is part of it.
+    around value = Text.takeWhile isSpace body <> value <> Text.takeWhileEnd isSpace body
 
 -- | The expression of a body that is exactly one @{{ }}@ template (surrounding
 -- whitespace aside).
