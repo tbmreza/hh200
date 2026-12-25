@@ -24,6 +24,7 @@ import qualified System.IO (hFlush)
 import           System.Directory (getCurrentDirectory, doesFileExist)
 import           System.Environment (getEnvironment)
 import           System.FilePath (takeDirectory, takeFileName, (</>))
+import           Hh200.Agreement (readingReport)
 import           Hh200.Inputs (RunInputs (..), FilePolicy (..), externalVars, parseVarArg)
 import qualified Data.Aeson as Json (encode)
 import           Data.Maybe (fromMaybe, isJust)
@@ -399,7 +400,7 @@ go args@Args { curlSnippet = True, source = Just src } = do
                     Right outs -> TIO.putStr (Text.concat outs)
                     Left err -> do
                         dieWith err
-                else goMode script args
+                else goMode text script args
 
 go Args { emitHhs = True } = do
     dieWith "--emit-hhs needs --curl SOURCE"
@@ -427,7 +428,7 @@ go _ = exitWith (ExitFailure 1)
 -- | Compile a script and run it; the name goes in front of its errors.
 runSource :: Text -> Text -> Args -> IO ()
 runSource name src args =
-    Scanner.parseWithDiagnostics src >>= either (dieUncompiled name src) (`goMode` args)
+    Scanner.parseNamed name src >>= either (dieUncompiled name src) (\script -> goMode src script args)
 
 -- | Resolve config / static-check a script without executing its side effects.
 -- Not implemented yet: it exits with an error. Future work:
@@ -439,9 +440,9 @@ runAnalyze (AnalyzeOptions mSrc _fmt _out) =
             dieWith "hh200 analyze requires a SOURCE path"
         Just _ -> dieWith "hh200 analyze is not implemented yet"
 
-goMode :: Script -> Args -> IO ()
-
-goMode script args = do
+-- | Run a script; its source is kept with the recorded run.
+goMode :: Text -> Script -> Args -> IO ()
+goMode src script args = do
     when (isJust (scriptLoad script) && (nvu args /= 1 || duration args /= 0 || isJust (output args))) $ do
         hPutStrLn stderr "error: [Load] says how the script runs: it can't be combined with --nvu, --duration or --output"
         exitWith (ExitFailure 2)
@@ -493,7 +494,7 @@ goMode script args = do
         when (nvu args /= 1 || duration args /= 0) $ do
             hPutStrLn stderr "error: --output runs the script once: it can't be combined with --nvu or --duration"
             exitWith (ExitFailure 2)
-        let recording = if record args then Just (cliRunName args, scriptPath) else Nothing
+        let recording = if record args then Just (cliRunName args, scriptPath, src) else Nothing
         fetched <- runOnce recording inputs script
         case fetched of
             Nothing -> exitWith (ExitFailure 1)
@@ -514,7 +515,7 @@ goMode script args = do
     testLoad :: RunInputs -> Load -> IO ()
     testLoad inputs load = do
         verdict <- runLoad stopOnCtrlC (foregroundRun inputs) load
-        TIO.putStr (vdReport verdict)
+        TIO.putStr (vdReport verdict <> readingReport (scriptAsked script) load)
         System.IO.hFlush stdout
         case vdOutcome verdict of
             Passed -> pure ()
@@ -527,6 +528,7 @@ goMode script args = do
     foregroundRun inputs = ForegroundRun
         { frName = cliRunName args
         , frScriptPath = scriptPath
+        , frSource = src
         , frInputs = inputs
         , frScript = script
         , frNvu = nvu args

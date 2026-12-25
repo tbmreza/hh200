@@ -16,8 +16,7 @@ import           System.IO.Unsafe (unsafePerformIO)
 import           Test.Tasty
 import           Test.Tasty.HUnit
 
-import           Hh200.Scanner (analyze)
-import           Hh200.Types (snippet)
+import           Hh200.Scanner (analyzeSource)
 
 -- | Relative to the package directory, which is where @stack test@ runs.
 examplesRoot :: FilePath
@@ -28,7 +27,7 @@ grammarDoc = "src" </> "Hh200" </> "hhs-grammar.md"
 
 spec :: TestTree
 spec = testGroup "Corpus"
-  [ testGroup "examples/*.hhs parse" (unsafePerformIO exampleTests)
+  [ testGroup "examples/*.hhs and *.hhs.md parse" (unsafePerformIO exampleTests)
   , testGroup "hhs-grammar.md code blocks parse" (unsafePerformIO grammarDocTests)
   ]
 {-# NOINLINE spec #-}
@@ -38,7 +37,7 @@ exampleTests = do
     files <- hhsFilesUnder examplesRoot
     pure $ if null files
         then [testCase "examples directory is present" (assertFailure ("no .hhs files under " ++ examplesRoot))]
-        else [ testCase f (readUtf8 f >>= assertParses f) | f <- files ]
+        else [ testCase f (readUtf8 f >>= assertParsesAs f f) | f <- files ]
 
 grammarDocTests :: IO [TestTree]
 grammarDocTests = do
@@ -50,8 +49,12 @@ grammarDocTests = do
              | (i, b) <- zip [1 :: Int ..] blocks ]
 
 assertParses :: String -> String -> Assertion
-assertParses label src = do
-    r <- analyze (snippet (Text.pack src))
+assertParses = assertParsesAs "<script>"
+
+-- | The file's name says whether it is a script or a document.
+assertParsesAs :: FilePath -> String -> String -> Assertion
+assertParsesAs name label src = do
+    r <- analyzeSource (Text.pack name) (Text.pack src)
     case r of
         Right _  -> pure ()
         Left err -> assertFailure (label ++ " does not parse: " ++ Text.unpack err ++ "\n---\n" ++ src)
@@ -72,7 +75,7 @@ hhsFilesUnder dir = do
         entries <- map (dir </>) . sort <$> listDirectory dir
         dirs <- filterM doesDirectoryExist entries
         nested <- forM dirs hhsFilesUnder
-        pure (filter (".hhs" `isSuffixOf`) entries ++ concat nested)
+        pure (filter (\f -> any (`isSuffixOf` f) [".hhs", ".hhs.md"]) entries ++ concat nested)
 
 -- | Read a file as UTF-8 whatever the locale (the grammar doc is not ASCII).
 readUtf8 :: FilePath -> IO String

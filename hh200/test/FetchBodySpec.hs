@@ -91,7 +91,7 @@ spec = testGroup "fetchBody (hh200 -o)"
     , testCase "recording is by request: a completed run with its request" $
         withServer $ \port -> do
             script <- compiledAt port "GET http://127.0.0.1:PORT/script?q=1\n"
-            got <- runOnce (Just ("one-off", "")) defaultRunInputs script
+            got <- runOnce (Just ("one-off", "", "")) defaultRunInputs script
             assertEqual "body" (Just scriptBody) got
             conn <- initDb
             runs <- listRuns conn
@@ -104,7 +104,7 @@ spec = testGroup "fetchBody (hh200 -o)"
     , testCase "a recorded one-off that fails is a failed run" $
         withServer $ \port -> do
             script <- compiledAt port "GET http://127.0.0.1:PORT/missing\n"
-            got <- runOnce (Just ("one-off", "")) defaultRunInputs script
+            got <- runOnce (Just ("one-off", "", "")) defaultRunInputs script
             assertEqual "body" Nothing got
             conn <- initDb
             runs <- listRuns conn

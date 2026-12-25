@@ -27,6 +27,7 @@ source-repository head
 
 library
   exposed-modules:
+      Hh200.Agreement
       Hh200.Asserts
       Hh200.Cli
       Hh200.Control
@@ -34,6 +35,7 @@ library
       Hh200.Dashboard
       Hh200.Database
       Hh200.Diagnose
+      Hh200.Document
       Hh200.EventStream
       Hh200.Execution
       Hh200.Http
@@ -139,6 +141,7 @@ test-suite hh200-test
       DashboardSpec
       DatabaseSpec
       DiagnoseSpec
+      DocumentSpec
       EventStreamSpec
       FetchBodySpec
       ForegroundRunSpec

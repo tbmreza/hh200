@@ -31,6 +31,7 @@ model Run {
   concurrency    Int
   rate_limit     Float
   control_socket String
+  script         String?
 
   requests Request[]
 

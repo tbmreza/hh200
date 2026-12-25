@@ -83,12 +83,12 @@ testOtherSites = testCase "a request from another website is refused, and starts
     withTestDb False $ withScript "GET http://localhost:1/x\nHTTP 200\n" $ \fp ->
         withDashboard False $ \mgr port -> do
             let own = "localhost:" <> BSC.pack (show port)
-                start headers = do
-                    req <- HC.parseRequest ("http://127.0.0.1:" ++ show port ++ "/api/run")
+                post path headers = do
+                    req <- HC.parseRequest ("http://127.0.0.1:" ++ show port ++ path)
                     statusCode . HC.responseStatus <$> HC.httpLbs req
                         { HC.method = "POST", HC.requestHeaders = headers
                         , HC.requestBody = HC.RequestBodyLBS (runReq fp 1 0) } mgr
-            refused <- mapM start
+            refused <- mapM (post "/api/run")
                 [ [("Host", own), ("Origin", "https://evil.example")]
                 , [("Host", own), ("Origin", "null")]
                 , [("Host", own), ("Origin", "http://localhost:3000")]
@@ -98,7 +98,8 @@ testOtherSites = testCase "a request from another website is refused, and starts
             refused @?= replicate 5 403
             runs <- getLbs mgr port "/api/runs"
             assertBodyContains "\"runs\":[]" runs
-            accepted <- mapM start
+            -- Only planned: a run would still be printing during the next test.
+            accepted <- mapM (post "/api/run/plan")
                 [ [("Host", own), ("Origin", "http://" <> own)]
                 , [("Host", "localhost:5173"), ("Origin", "http://localhost:5173")]
                 , []

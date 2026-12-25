@@ -14,6 +14,7 @@ import qualified TlsSpec
 import qualified DashboardSpec
 import qualified DatabaseSpec
 import qualified DiagnoseSpec
+import qualified DocumentSpec
 import qualified ForegroundRunSpec
 import qualified EventStreamSpec
 import qualified FetchBodySpec
@@ -48,6 +49,7 @@ main = defaultMain $ localOption (NumThreads 1) $ testGroup "Hh200 Tests"
   , DashboardSpec.spec
   , DatabaseSpec.spec
   , DiagnoseSpec.spec
+  , DocumentSpec.spec
   , ForegroundRunSpec.spec
   , EventStreamSpec.spec
   , WireSpec.spec

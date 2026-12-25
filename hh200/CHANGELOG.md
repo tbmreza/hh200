@@ -13,6 +13,10 @@ and this project adheres to the
 - `[Load]` (`users`, `within`) and `[Specs]` (`failed == 0`, `p95 <= 1s`) above the first request make a
   script a load test with a verdict: passed (exit 0), failed (1), or inconclusive (3) when hh200 or its
   machine, not the target, went wrong.
+- A file named `.hhs.md` is a document: Markdown with the script in its `hhs` code blocks. Links in a quote,
+  such as `[at the same time](#within)`, say which lines stand for which words, and the report shows both.
+- `agreed: 10s by Dana at 2026-12-25 08:36` below a `[Load]` or `[Specs]` line records who accepted it.
+- Each recorded run keeps a copy of its script; `/api/runs/:id` returns it as `script`.
 
 ### Changed
 

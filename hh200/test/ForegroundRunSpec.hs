@@ -19,7 +19,7 @@ import           Hh200.Database
 import           Hh200.Inputs (defaultRunInputs)
 import           Hh200.Runner (ForegroundRun (..), runForeground)
 import           Support.Env (withSocketPath, withStderrCaptured, withTestDb)
-import           Support.Script (compiledAt, refusedPort)
+import           Support.Script (compiledAt, loopbackSocket)
 
 spec :: TestTree
 spec = testGroup "CLI runs are recorded"
@@ -60,8 +60,8 @@ spec = testGroup "CLI runs are recorded"
         -- Before: VUs wrote to stderr a character at a time, so their errors
         -- interleaved, and a VU still printing when a timed run ended wasn't
         -- counted as failed: the run exited 0 as "cancelled".
-        withRun $ \_ -> do
-            port <- refusedPort
+        -- The port stays held, so that no other process can start answering on it.
+        withRun $ \_ -> loopbackSocket $ \_ port -> do
             let nvu = 1000
                 expected l = ("error: GET http://127.0.0.1:" ++ show port ++ "/: connection failed:") `isPrefixOf` l
                              && "(Connection refused)" `isSuffixOf` l
@@ -70,7 +70,7 @@ spec = testGroup "CLI runs are recorded"
             assertBool "a VU failed" failed
             assertEqual "status" "failed" (runStatus run)
             let errs = filter ("error:" `isPrefixOf`) (lines err)
-            assertEqual ("whole error lines (first few: " ++ show (take 3 errs) ++ ")")
+            assertEqual ("whole error lines, of " ++ show (length errs) ++ " (others: " ++ show (take 3 (filter (not . expected) (lines err))) ++ ")")
                 nvu (length (filter expected errs))
 
     , testCase "stopping with a request still in flight is cancelled, without waiting for it" $
@@ -100,6 +100,7 @@ foregroundFor duration port stopAfter nvu src = do
     failed <- runForeground onStart ForegroundRun
         { frName = "cli.hhs"
         , frScriptPath = "/scripts/cli.hhs"
+        , frSource = T.pack src
         , frInputs = defaultRunInputs
         , frScript = script
         , frNvu = nvu

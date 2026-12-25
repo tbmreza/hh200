@@ -70,6 +70,19 @@ spec = testGroup "Database schema"
             _ <- roundTrip conn
             Sqlite.close conn
 
+    , testCase "a run recorded before hh200 kept scripts survives the upgrade, without one" $
+        withFreshPath $ \fp -> do
+            old <- Sqlite.open fp
+            migrateWith (take 1 migrations) old
+            Sqlite.execute_ old "INSERT INTO runs (name, script_path, started_at, status, concurrency, rate_limit, control_socket) \
+                \VALUES ('old', '/x.hhs', 1, 'completed', 1, 0, '')"
+            Sqlite.close old
+            conn <- initDb
+            names <- map runName <$> listRuns conn
+            source <- getRunScript conn 1
+            Sqlite.close conn
+            assertEqual "the run, and its script" (["old"], Nothing) (names, source)
+
     , testCase "the binary's schema matches the Prisma migrations column for column" $ do
         ours <- withMemDb $ \c -> migrate c >> schemaShape c
         theirs <- withMemDb $ \c -> applyPrismaMigrations c >> schemaShape c
@@ -114,7 +127,7 @@ spec = testGroup "Database schema"
 -- read them back. Returns the run id.
 roundTrip :: Sqlite.Connection -> IO Int64
 roundTrip conn = do
-    Right rid <- insertRun conn RunRow
+    Right rid <- insertRun conn "GET http://example.com/" RunRow
         { runId = 0, runName = "fresh", runScriptPath = "/tmp/x.hhs", runStartedAt = 0
         , runEndedAt = ETStillRunning, runStatus = "running", runConcurrency = 1
         , runRateLimit = 0, runControlSocket = "/tmp/cs" }
@@ -127,6 +140,8 @@ roundTrip conn = do
     assertEqual "request captured" (Right ()) r
     Right got <- getRunById conn rid
     assertEqual "run read back" "fresh" (runName got)
+    source <- getRunScript conn rid
+    assertEqual "script read back" (Just "GET http://example.com/") source
     Right [detail] <- listRequestsByRun conn rid
     assertEqual "url" "http://example.com/" (requestUrl (detailRow detail))
     assertEqual "headers" 1 (length (detailHeaders detail))

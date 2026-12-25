@@ -102,8 +102,50 @@ The verdict is printed on stdout and sets the exit status:
   run was stopped. Only wrong answers, enough of them to break the `failed`
   spec, still make such a run `failed`.
 
+An `agreed` line records that someone accepted the line above it, `users`,
+`within` or a spec: `agreed: 10s by Dana at 2026-12-25 08:36:14 +07:00`. It
+repeats the value, so that when the line changes, the report says that the new
+value isn't agreed. The name, the time of day and the offset may be left out.
+Agreements never change the verdict.
+
 `--nvu`, `--duration` and `--output` can't be combined with `[Load]`, and the
 dashboard doesn't run such a script yet.
+
+## Documents
+
+A file whose name ends in `.hhs.md` is Markdown with the script in its `hhs`
+code blocks, beside the words of whoever asked for the test:
+
+~~~markdown
+# Does checkout hold up on payday?
+
+> It has to [work](#failed,p95) for [1,200 users](#users) [at the same time](#within).
+
+```hhs
+[Load]
+users: 1200
+within: 10s
+agreed: 10s by Dana at 2026-12-25 08:36
+
+[Specs]
+p95 <= 1s
+
+POST http://localhost:8080/orders
+{ "item": "mug" }
+```
+~~~
+
+- The `hhs` blocks, from top to bottom, are one script. Everything else is left
+  out, other code blocks too. A `hhs` block starts at the left margin and is
+  followed by an empty line. If the script has a fenced text body, open and
+  close the block with four backticks.
+- In a block quote, a link to `#users`, `#within`, `#failed` or a percentile such
+  as `#p95` says which lines stand for the linked words; put commas between
+  several names. A link to anything else starting with `#` is an error.
+- The report ends with the question, phrase by phrase, and says which lines
+  aren't agreed. A line needs no agreement if it has the number the phrase says,
+  or takes nothing away: `within: 0s` and `failed == 0`. Lines that no phrase
+  links to are listed as added.
 
 ## Text bodies
 

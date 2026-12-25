@@ -13,6 +13,7 @@ import           Data.Aeson (ToJSON (..), object, (.=))
 import qualified Data.ByteString as BS
 import qualified Data.ByteString.Base64 as B64
 import           Data.Int (Int64)
+import           Data.String (IsString (..))
 import           Data.Text (Text)
 import qualified Data.Text as Text
 import qualified Data.Text.Encoding as TE
@@ -119,7 +120,16 @@ initDb = do
 
 -- | One schema step: the statements that take the database from version
 -- @n - 1@ to @n@, where @n@ is the migration's 1-based position in the list.
-type Migration = [Query]
+type Migration = [Step]
+
+data Step
+  = Run Query
+  | AddColumn Text Text Text
+    -- ^ Table, column and type. Does nothing if the column is there: Prisma's
+    -- own migration may have added it to a database at @user_version@ 0.
+
+instance IsString Step where
+    fromString = Run . fromString
 
 -- | The schema, as ordered migrations. The database records how many have been
 -- applied in @PRAGMA user_version@.
@@ -176,6 +186,8 @@ migrations =
       , "CREATE INDEX IF NOT EXISTS request_headers_request_id_idx ON request_headers(request_id)"
       , "CREATE INDEX IF NOT EXISTS request_bodies_request_id_idx ON request_bodies(request_id)"
       ]
+      -- 2: the script a run ran, as it was then. NULL for older runs.
+    , [ AddColumn "runs" "script" "TEXT" ]
     ]
 
 -- | The schema version this binary writes: the number of 'migrations'.
@@ -198,9 +210,17 @@ migrateWith ms conn = do
         withImmediateTransaction conn $ do
             v' <- userVersion conn
             forM_ (drop v' (zip [1 :: Int ..] ms)) $ \(n, stmts) -> do
-                mapM_ (execute_ conn) stmts
+                mapM_ (runStep conn) stmts
                 -- PRAGMA takes no bound parameters; n is an Int, so this is safe.
                 execute_ conn (Query (Text.pack ("PRAGMA user_version = " ++ show n)))
+
+runStep :: Connection -> Step -> IO ()
+runStep conn step = case step of
+    Run q -> execute_ conn q
+    AddColumn table column columnType -> do
+        there <- query conn "SELECT name FROM pragma_table_info(?) WHERE name = ?" (table, column) :: IO [Only Text]
+        when (null there) $
+            execute_ conn (Query ("ALTER TABLE " <> table <> " ADD COLUMN " <> column <> " " <> columnType))
 
 -- | The database's @PRAGMA user_version@ (0 for a new or Prisma-created file).
 userVersion :: Connection -> IO Int
@@ -272,11 +292,12 @@ getLatestRunningRun conn = do
 
 -- class DbInsert -- ??
 
-insertRun :: Connection -> RunRow -> IO (Either Text Int64)
-insertRun conn rr = do
+-- | Insert a run, with the source of the script it runs.
+insertRun :: Connection -> Text -> RunRow -> IO (Either Text Int64)
+insertRun conn source rr = do
     result <- try $ do
         execute conn
-            "INSERT INTO runs (name, script_path, started_at, ended_at, status, concurrency, rate_limit, control_socket) VALUES (?, ?, unixepoch('now'), ?, ?, ?, ?, ?)"
+            "INSERT INTO runs (name, script_path, started_at, ended_at, status, concurrency, rate_limit, control_socket, script) VALUES (?, ?, unixepoch('now'), ?, ?, ?, ?, ?, ?)"
             ( runName rr
             , runScriptPath rr
             , endedAtSql (runEndedAt rr)
@@ -284,6 +305,7 @@ insertRun conn rr = do
             , runConcurrency rr
             , runRateLimit rr
             , runControlSocket rr
+            , source
             )
         lastInsertRowId conn
 
@@ -296,6 +318,15 @@ insertRun conn rr = do
     where
     endedAtSql ETStillRunning = Nothing
     endedAtSql (ETHasEnded v) = Just v
+
+-- | The script a run ran, as it was then. 'Nothing' for a run recorded before
+-- hh200 kept it.
+getRunScript :: Connection -> Int64 -> IO (Maybe Text)
+getRunScript conn rid = do
+    rows <- query conn "SELECT script FROM runs WHERE id = ?" (Only rid)
+    pure $ case rows of
+        [Only source] -> source
+        _ -> Nothing
 
 listRuns :: Connection -> IO [RunRow]
 listRuns conn = query_ conn "SELECT id, name, script_path, started_at, ended_at, status, concurrency, rate_limit, control_socket FROM runs ORDER BY started_at DESC"

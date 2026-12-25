@@ -17,6 +17,8 @@ module Hh200.Verdict
     , parseSpec
     , parseWithin
     , withFailedSpec
+    , specText
+    , showDuration
     ) where
 
 import           Data.List (group, sort, sortOn)
@@ -107,7 +109,7 @@ judge load rs = Verdict outcome (Text.unlines (headline : table))
 
     arrival = counted (loadUsers load) "user" <> (if loadWithin load == 0
         then " at the same instant"
-        else " within " <> duration (loadWithin load))
+        else " within " <> showDuration (loadWithin load))
 
     table = [ "  " <> Text.justifyLeft widest ' ' name <> "  " <> value | (name, value) <- rows ]
     widest = maximum (map (Text.length . fst) rows)
@@ -200,7 +202,7 @@ grouped = Text.reverse . Text.intercalate "," . Text.chunksOf 3 . Text.reverse .
 millis :: Double -> Text
 millis ms = grouped (ceiling ms) <> " ms"
 
-duration :: Int -> Text
-duration micros
+showDuration :: Int -> Text
+showDuration micros
     | (s, 0) <- micros `divMod` 1000000 = Text.pack (show s) <> "s"
     | otherwise = Text.pack (show (micros `div` 1000)) <> "ms"

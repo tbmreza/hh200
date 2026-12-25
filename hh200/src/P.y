@@ -78,7 +78,7 @@ import           L (Token (..))
 
 
 script :: { Script }
-script : crlf opt_load call_items {% checkItemNames $3 `thenE` \cis -> returnE (Script { config = defaultScriptConfig, scriptLoad = $2, callItems = cis, index = emptyDocIndex }) }
+script : crlf opt_load call_items {% checkItemNames $3 `thenE` \cis -> returnE (Script { config = defaultScriptConfig, scriptLoad = $2, scriptAsked = [], callItems = cis, index = emptyDocIndex }) }
 
 -- How many users arrive, and what the whole run must meet. 'Hh200.Scanner'
 -- has already refused, at their own positions, entries that mean nothing.
@@ -90,9 +90,11 @@ opt_specs :: { [Token] }
 opt_specs : {- empty -} { [] }
           | "[" "Specs" "]" crlf spec_lines { $5 }
 
+-- 'Hh200.Scanner' reads the agreements, the only bindings it lets through.
 spec_lines :: { [Token] }
 spec_lines : spec crlf            { [$1] }
            | spec_lines spec crlf { $1 ++ [$2] }
+           | spec_lines binding   { $1 }
 
 call_items :: { [(CallItem, Maybe NameClause)] }
 call_items : call_item crlf            { [$1] }
@@ -249,7 +251,7 @@ mkLoad :: Token -> [(String, String)] -> [Token] -> E Load
 mkLoad at entries specToks = case (setting "users" >>= parseCount, maybe (Just 0) parseWithin (setting "within")) of
     (Just users, Just within) -> do
         specs <- mapM checkSpec specToks
-        returnE Load { loadUsers = users, loadWithin = within, loadSpecs = withFailedSpec specs }
+        returnE Load { loadUsers = users, loadWithin = within, loadSpecs = withFailedSpec specs, loadAgreed = [] }
     _ -> refuse at "[Load] needs a number of users" "write users: 1200, and within: 10s below it"
   where
     setting name = lookup name [ (k, Text.pack (trimQuotes v)) | (k, v) <- entries ]

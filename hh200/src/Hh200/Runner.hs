@@ -54,7 +54,7 @@ import qualified Data.ByteString.Lazy as BL
 import qualified Network.HTTP.Client as HC
 import           Hh200.Inputs (RunInputs (..), FilePolicy (..), confinedPath, externalVars)
 import qualified Hh200.Http as Http
-import           Hh200.Scanner (analyze, diagnostics)
+import           Hh200.Scanner (analyzeFile, diagnosticsNamed)
 import           Hh200.TokenBucketWorkerPool (courier, courierWith, summarizeSends, RunState (..))
 import           Hh200.Verdict (Outcome (..), Results (..), UserEnd (..), Verdict (..), judge, lateAfterMs)
 import           Hh200.Types (Load (..), Script (..), Diagnostic (..), SrcSpan (..))
@@ -115,18 +115,18 @@ runPlan req
                 if not exists
                     then pure $ planInvalid [((1, 1) :: (Int, Int), "file not found: " <> Text.pack path)]
                     else do
-                        mScript <- analyze path
+                        mScript <- analyzeFile path
                         case mScript of
                             Left err -> do
                                 content <- Text.pack <$> readFile path
-                                diags <- diagnostics content
+                                diags <- diagnosticsNamed (Text.pack path) content
                                 let errs = if null diags
                                         then [((1, 1) :: (Int, Int), err)]
                                         else [ (spanStart (diagSpan d), diagMessage d) | d <- diags ]
                                 pure $ planInvalid errs
-                            Right script | Just _ <- scriptLoad script ->
+                            Right (_, script) | Just _ <- scriptLoad script ->
                                 pure $ planInvalid [((1, 1) :: (Int, Int), loadIsForCli)]
-                            Right script ->
+                            Right (_, script) ->
                                 pure $ planOk (reqNvu req) (reqDuration req) (length (callItems script))
 
 planInvalid :: [((Int, Int), Text)] -> Value
@@ -175,13 +175,13 @@ validateRequest req
 
 -- | Resolve the script path and parse the script, mapping failures to
 -- 'StartRejected'.
-resolveScript :: RunRequest -> ExceptT StartError IO (FilePath, Script)
+resolveScript :: RunRequest -> ExceptT StartError IO (FilePath, Text, Script)
 resolveScript req = do
     path <- liftEither' StartRejected (resolveScriptPath (Text.unpack (reqScript req)))
-    script <- liftEither' StartRejected (analyze path)
+    (source, script) <- liftEither' StartRejected (analyzeFile path)
     case scriptLoad script of
         Just _ -> throwE (StartRejected loadIsForCli)
-        Nothing -> pure (path, script)
+        Nothing -> pure (path, source, script)
 
 -- | Running such a script without judging it would call a broken spec
 -- @completed@.
@@ -197,9 +197,9 @@ ensureNoActiveRun conn = do
         Nothing -> pure ()
 
 -- | Insert the @runs@ row and return its id.
-insertNewRun :: Connection -> RunRequest -> FilePath -> FilePath -> ExceptT StartError IO Int64
-insertNewRun conn req path sock =
-    liftEither' StartRejected (insertRun conn (mkRunRow req path sock))
+insertNewRun :: Connection -> Text -> RunRequest -> FilePath -> FilePath -> ExceptT StartError IO Int64
+insertNewRun conn source req path sock =
+    liftEither' StartRejected (insertRun conn source (mkRunRow req path sock))
 
 -- | Build the run row from the request, applying the default-name rule.
 mkRunRow :: RunRequest -> FilePath -> FilePath -> RunRow
@@ -225,11 +225,11 @@ liftEither' f action = ExceptT (fmap (either (Left . f) Right) action)
 startRun :: RunRequest -> IO (Either StartError Int64)
 startRun req = runExceptT $ do
     except (validateRequest req)
-    (path, script) <- resolveScript req
+    (path, source, script) <- resolveScript req
     conn <- liftIO initDb
     -- ensureNoActiveRun conn
     sock <- liftIO controlSocketPath
-    rid <- insertNewRun conn req path sock
+    rid <- insertNewRun conn source req path sock
     inputs <- liftIO (dashboardRunInputs path)
     liftIO $ launchWorkers conn rid inputs script sock (reqNvu req) (reqDuration req) (reqRampUp req)
     pure rid
@@ -317,6 +317,7 @@ startCapture conn rid = do
 data ForegroundRun = ForegroundRun
   { frName       :: Text
   , frScriptPath :: Text     -- ^ as given; empty for a @--call@ snippet
+  , frSource     :: Text     -- ^ the script as it was read, kept with the run
   , frInputs     :: RunInputs
   , frScript     :: Script
   , frNvu        :: Int
@@ -408,7 +409,7 @@ foregroundWith
 foregroundWith onStart fr vu finish = do
     conn <- initDb
     sock <- controlSocketPath
-    inserted <- insertRun conn RunRow
+    inserted <- insertRun conn (frSource fr) RunRow
         { runId = 0
         , runName = frName fr
         , runScriptPath = frScriptPath fr
@@ -482,20 +483,20 @@ fetchBody = runOnce Nothing
 -- failure, never a partial body. There is no control socket: one pass over a
 -- script has nothing to pause.
 --
--- With a name and script path, the run is recorded under them. A database that
+-- With a name, script path and source, the run is recorded with them. A database that
 -- can't take it only costs the recording.
 --
 -- 'Nothing' when the script has no requests, or a request failed (no
 -- response, a failed check, bad input); the reason is already on stderr.
-runOnce :: Maybe (Text, Text) -> RunInputs -> Script -> IO (Maybe BL.ByteString)
+runOnce :: Maybe (Text, Text, Text) -> RunInputs -> Script -> IO (Maybe BL.ByteString)
 runOnce _ _ script | null (callItems script) = do
     hPutStrLn stderr "error: the script sends no requests, so there is no body to write"
     pure Nothing
 runOnce record inputs script = case record of
     Nothing -> once Nothing
-    Just (name, path) -> do
+    Just (name, path, source) -> do
         conn <- initDb
-        inserted <- insertRun conn RunRow
+        inserted <- insertRun conn source RunRow
             { runId = 0
             , runName = name
             , runScriptPath = path

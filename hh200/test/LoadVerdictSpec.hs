@@ -141,7 +141,7 @@ spec = testGroup "Load verdicts"
         map outcome [2, 3] @?= [Passed, Failed]
     ]
   where
-    load n specs = Load { loadUsers = n, loadWithin = 0, loadSpecs = specs }
+    load n specs = Load { loadUsers = n, loadWithin = 0, loadSpecs = specs, loadAgreed = [] }
     noFailures = FailedSpec "failed == 0" AtMost (Users 0)
     results ends times = Results { rsEnds = ends, rsTimes = times, rsHealth = RunHealth (length ends) 0 False }
 
@@ -170,7 +170,7 @@ runStopping stopAfter port src = do
     asked <- maybe (assertFailure "no [Load]") pure (scriptLoad script)
     let onStart stop = mapM_ (\micros -> void (forkIO (threadDelay micros >> stop))) stopAfter
     v <- runLoad onStart ForegroundRun
-        { frName = "load.hhs", frScriptPath = "/scripts/load.hhs", frInputs = defaultRunInputs
+        { frName = "load.hhs", frScriptPath = "/scripts/load.hhs", frSource = T.pack src, frInputs = defaultRunInputs
         , frScript = script, frNvu = 1, frDuration = 0 } asked
     conn <- initDb
     runs <- listRuns conn

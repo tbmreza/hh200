@@ -16,7 +16,7 @@ module Hh200.Types
     , TraceEvent (..)
     , Log
     , Script (..)
-    , Load (..), Spec (..), Bound (..), Limit (..)
+    , Load (..), Agreement (..), Question (..), Phrase (..), Spec (..), Bound (..), Limit (..)
     , DocIndex (..), emptyDocIndex
     , SrcPos, SrcSpan (..)
     , DiagCode (..), Diagnostic (..), diagCodeText
@@ -160,9 +160,23 @@ type Log = [TraceEvent]
 data Script = Script
   { config :: ScriptConfig
   , scriptLoad :: Maybe Load  -- ^ @[Load]@ and @[Specs]@: a run that ends with a verdict
+  , scriptAsked :: [Question] -- ^ the quotes of a @.hhs.md@ document
   , callItems :: [CallItem]
   , index :: DocIndex
   } deriving (Show)
+
+-- | A quote of whoever asked for the test, without its links.
+data Question = Question
+  { quAsked   :: Text
+  , quPhrases :: [Phrase]
+  } deriving (Show, Eq)
+
+-- | Words of a question, and the names of the @[Load]@ and @[Specs]@ lines
+-- that stand for them.
+data Phrase = Phrase
+  { phText  :: Text
+  , phAbout :: [Text]
+  } deriving (Show, Eq)
 
 -- | @[Load]@: users who each run the script once, their starts spread evenly
 -- over a time window.
@@ -170,6 +184,14 @@ data Load = Load
   { loadUsers  :: Int
   , loadWithin :: Int     -- ^ microseconds; 0 starts everyone at once
   , loadSpecs  :: [Spec]  -- ^ what the whole run must meet
+  , loadAgreed :: [(Text, Agreement)]  -- ^ by @users@, @within@ or a spec's text
+  } deriving (Show, Eq)
+
+-- | An @agreed:@ line, about the line above it.
+data Agreement = Agreement
+  { agValue :: Text        -- ^ what was agreed to, which the line may no longer say
+  , agBy    :: Maybe Text
+  , agAt    :: Text        -- ^ as written
   } deriving (Show, Eq)
 
 -- | One line of @[Specs]@, with its text as written.
@@ -188,6 +210,7 @@ mkScript :: [CallItem] -> Script
 mkScript cs = Script
   { config = ScriptConfig { }
   , scriptLoad = Nothing
+  , scriptAsked = []
   , callItems = cs
   , index = emptyDocIndex
   }

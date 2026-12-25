@@ -30,11 +30,13 @@ import qualified Data.Text.Encoding as TE
 import           Data.Maybe (isJust)
 import           Data.Text.Encoding.Error (lenientDecode)
 
-import Hh200.Types (Script(..), HostInfo(..), Snippet(..), defaultHostInfo, SrcPos, SrcSpan(..), DocIndex(..), Diagnostic(..), parseCount, parseDuration, trimQuotes)
+import Hh200.Types (Agreement (..), DiagCode (..), Load (..), Phrase (..), Question (..), Script(..), HostInfo(..), Snippet(..), defaultHostInfo, SrcPos, SrcSpan(..), DocIndex(..), Diagnostic(..), parseCount, parseDuration, trimQuotes)
 import           L ( AlexPosn (..), LexError (..), Token (..)
                   , alexScanTokens, getPos, lexErrorMsg )
 import           P (ParseFailure (..), parse, stripRhs)
-import           Hh200.Verdict (parseSpec, parseWithin)
+import           Hh200.Agreement (Setting (..), agreesWith, parseAgreement, settingName, loadSettings)
+import           Hh200.Document (Document (..), Quote (..), isDocument, readDocument)
+import           Hh200.Verdict (parseSpec, parseWithin, specText)
 import           Hh200.Diagnose (diagnoseLexError, diagnoseParseFailure, isBody, isHttp, renderDiagnostic, sectionName)
 
 
@@ -73,18 +75,38 @@ instance Analyze Snippet where
 
 instance Analyze FilePath where
     analyze :: FilePath -> IO (Either Text Script)
-    analyze path = do
-        exists <- doesFileExist path
-        case exists of
-            False -> pure (Left ("file not found: " <> Text.pack path))
-            True  -> readScript path
+    analyze path = fmap snd <$> analyzeFile path
 
-readScript :: FilePath -> IO (Either Text Script)
-readScript path = readFile path >>= analyzeSource (Text.pack path) . Text.pack
+-- | 'analyze', with the source that was read, so a run can keep what it ran.
+analyzeFile :: FilePath -> IO (Either Text (Text, Script))
+analyzeFile path = do
+    exists <- doesFileExist path
+    if not exists then pure (Left ("file not found: " <> Text.pack path)) else do
+        src <- Text.pack <$> readFile path
+        fmap ((,) src) <$> analyzeSource (Text.pack path) src
 
 -- | Lex and parse script source; the name goes in front of an error.
 analyzeSource :: Text -> Text -> IO (Either Text Script)
-analyzeSource name src = first (Text.intercalate "\n" . map (renderDiagnostic name src)) <$> parseWithDiagnostics src
+analyzeSource name src = first (Text.intercalate "\n" . map (renderDiagnostic name src)) <$> parseNamed name src
+
+-- | 'parseWithDiagnostics', for a document when the name ends in @.hhs.md@.
+parseNamed :: Text -> Text -> IO (Either [Diagnostic] Script)
+parseNamed name src
+    | isDocument (Text.unpack name) = case readDocument src of
+        Left d -> pure (Left [d])
+        Right doc -> (>>= withQuestions (docQuotes doc)) <$> parseWithDiagnostics (docScript doc)
+    | otherwise = parseWithDiagnostics src
+
+-- | Put a document's questions in its script, if they link to lines it has.
+withQuestions :: [Quote] -> Script -> Either [Diagnostic] Script
+withQuestions quotes script = case [ (at, name) | q <- quotes, (p, at) <- zip (quPhrases (quQuestion q)) (quSpans q)
+                                   , name <- phAbout p, name `notElem` names ] of
+    (at, name) : _ -> Left [Diagnostic at ParseError ("the script has no line called \"" <> name <> "\"") hint]
+    [] -> Right script { scriptAsked = map quQuestion quotes }
+  where
+    names = maybe [] (map settingName . loadSettings) (scriptLoad script)
+    hint | null names = "a link in a quote names a line of [Load] or [Specs], and the script has no [Load]"
+         | otherwise = "a link in a quote names a line of the script: " <> Text.intercalate ", " (map ("#" <>) names)
 
 scanSafe :: String -> Either LexError [Token]
 scanSafe = alexScanTokens
@@ -98,7 +120,9 @@ parseTokens tokens = do
         Left e -> Left e
         Right s -> case configProblem tokens <|> clashingParts tokens of
             Just e -> Left e
-            Nothing -> Right (s { index = buildIndex tokens })
+            Nothing -> do
+                agreed <- agreements tokens
+                Right (s { index = buildIndex tokens, scriptLoad = (\l -> l { loadAgreed = agreed }) <$> scriptLoad s })
 
 -- | A section given twice in one item, or two parts that would each be the
 -- request's body. Only one could be sent, or checked.
@@ -142,12 +166,12 @@ configProblem (_ : ts) = configProblem ts
 configProblem [] = Nothing
 
 -- | A setting's check, and the message and hint for a value that fails it.
-type Setting = (Text -> Bool, Text, Text)
+type EntryCheck = (Text -> Bool, Text, Text)
 
 -- | Check a section's entries: 'Left' the first that isn't a setting, or whose
 -- value isn't one, 'Right' the tokens after the section. The function hints at
 -- what to write in place of an unknown setting.
-checkSettings :: [(String, Setting)] -> (String -> Text) -> [Token] -> Either ParseFailure [Token]
+checkSettings :: [(String, EntryCheck)] -> (String -> Text) -> [Token] -> Either ParseFailure [Token]
 checkSettings settings unknownHint = entries
   where
     entries ts = case ts of
@@ -159,16 +183,50 @@ checkSettings settings unknownHint = entries
         name@(IDENTIFIER _ s) : _ -> Left (Refused name ("unknown setting \"" <> Text.pack s <> "\"") (unknownHint s))
         _ -> Right ts
 
-    valueOf t = case t of
-        RHS _ s -> Just (trimQuotes (stripRhs s))
-        QUOTED _ s -> Just (trimQuotes s)
-        _ -> Nothing
-    -- The value itself, past the colon that starts its token.
-    valueStart t v = case t of
-        RHS (AlexPn o l c) s | not (null v) ->
-            let k = length (takeWhile (`elem` (": " :: String)) s)
-            in IDENTIFIER (AlexPn (o + k) l (c + k)) (drop k s)
-        _ -> t
+-- | An entry's value.
+valueOf :: Token -> Maybe String
+valueOf t = case t of
+    RHS _ s -> Just (trimQuotes (stripRhs s))
+    QUOTED _ s -> Just (trimQuotes s)
+    _ -> Nothing
+
+-- | The value itself, past the colon that starts its token.
+valueStart :: Token -> String -> Token
+valueStart t v = case t of
+    RHS (AlexPn o l c) s | not (null v) ->
+        let k = length (takeWhile (`elem` (": " :: String)) s)
+        in IDENTIFIER (AlexPn (o + k) l (c + k)) (drop k s)
+    _ -> t
+
+-- | The @agreed@ lines of @[Load]@ and @[Specs]@, by the line above each, or
+-- the first that isn't an agreement to that line. 'loadProblem' has checked
+-- the other lines.
+agreements :: [Token] -> Either ParseFailure [(Text, Agreement)]
+agreements = go Nothing
+  where
+    go above ts = case ts of
+        LN _ : more -> go above more
+        LIST_OPN _ : KW_LOAD _ : LIST_CLS _ : more -> go Nothing more
+        LIST_OPN _ : KW_SPECS _ : LIST_CLS _ : more -> go Nothing more
+        SPEC _ s : more -> go (either (const Nothing) (\spec -> Just (specText spec, Meets spec)) (parseSpec (Text.pack s))) more
+        name@(IDENTIFIER _ "agreed") : value : more | Just v <- Text.pack <$> valueOf value -> do
+            (key, setting) <- maybe (Left (Refused name "this isn't below a line it could be about"
+                "write it once, right below the users, within or spec line that was agreed to")) Right above
+            let at = valueStart value (Text.unpack v)
+            agreement <- maybe (Left (Refused at "not an agreement"
+                "write agreed: 10s by Dana at 2026-12-25 08:36, with the value, who agreed (may be left out) and when")) Right (parseAgreement v)
+            case agreesWith setting (agValue agreement) of
+                Nothing -> Left (Refused at ("\"" <> agValue agreement <> "\" can't be a value of the line above")
+                    ("repeat the value that was agreed to, as in " <> example setting))
+                Just _ -> ((key, agreement) :) <$> go Nothing more
+        IDENTIFIER _ s : value : more | Just v <- Text.pack <$> valueOf value ->
+            go (((,) (Text.pack s)) <$> (if s == "users" then UsersAre <$> parseCount v else Within <$> parseWithin v)) more
+        _ -> Right []
+    example setting = "agreed: " <> (case setting of
+        UsersAre _ -> "1200"
+        Within _ -> "10s"
+        Meets _ | settingName setting == "failed" -> "1%"
+                | otherwise -> "500ms") <> " by Dana at 2026-12-25"
 
 -- | What is wrong with the script's @[Load]@ and @[Specs]@. They come first,
 -- in that order, because they are about the whole run.
@@ -178,7 +236,7 @@ loadProblem tokens = case dropWhile isLineEnd tokens of
         Left e -> Just e
         Right after
             | null [ () | IDENTIFIER _ "users" <- rest' ] -> Just (Refused load "[Load] doesn't say how many users" "write users: 1200 below it")
-            | name : _ <- [ t | t@(IDENTIFIER _ s) <- rest', length [ () | IDENTIFIER _ s' <- rest', s' == s ] > 1 ] ->
+            | name : _ <- [ t | t@(IDENTIFIER _ s) <- rest', s /= "agreed", length [ () | IDENTIFIER _ s' <- rest', s' == s ] > 1 ] ->
                 Just (Refused name "this setting is given twice" "keep one of them")
             | otherwise -> specsProblem after
           where rest' = take (length rest - length after) rest
@@ -189,7 +247,8 @@ loadProblem tokens = case dropWhile isLineEnd tokens of
     isLineEnd t = case t of { LN _ -> True; _ -> False }
     settings =
         [ ("users", (isJust . parseCount, "not a number of users", "write a whole number from 1 to 1000000, as in users: 1200"))
-        , ("within", (isJust . parseWithin, "not a duration", "write within: 10s, or 0s to start everyone at the same instant")) ]
+        , ("within", (isJust . parseWithin, "not a duration", "write within: 10s, or 0s to start everyone at the same instant"))
+        , ("agreed", (const True, "", "write agreed: 10s by Dana at 2026-12-25 08:36")) ]
     unknown _ = "[Load] takes 'users: 1200' and 'within: 10s'"
 
     specsProblem ts = case ts of
@@ -200,6 +259,7 @@ loadProblem tokens = case dropWhile isLineEnd tokens of
         t@(SPEC _ s) : more -> case parseSpec (Text.pack s) of
             Right _ -> specLines specs True more
             Left (msg, hint) -> Just (Refused t msg hint)
+        IDENTIFIER _ "agreed" : value : more | some, Just _ <- valueOf value -> specLines specs some more
         t@(IDENTIFIER _ _) : _ -> Just (Refused t "this isn't a spec" "write failed == 0 or p95 <= 1s")
         _ | some -> misplaced ts
           | otherwise -> Just (Refused specs "[Specs] has no entries" "write failed == 0 or p95 <= 1s below it")
@@ -241,6 +301,10 @@ parseWithDiagnostics input = case scanSafe src of
             _ -> [diagnoseLexError input before lexErr]
   where
     src = Text.unpack input
+
+-- | 'parseNamed', returning diagnostics only.
+diagnosticsNamed :: Text -> Text -> IO [Diagnostic]
+diagnosticsNamed name src = either id (const []) <$> parseNamed name src
 
 -- | Lex and parse, returning diagnostics only (empty when the script is valid).
 diagnostics :: Text -> IO [Diagnostic]

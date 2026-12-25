@@ -33,7 +33,7 @@ import           Web.Scotty (Options (settings), ScottyM, defaultOptions, pathPa
 import qualified Web.Scotty as Server
 
 import           Hh200.Control (controlSocketPath, controlSocketWriter)
-import           Hh200.Database (initDb, listRuns, getRunById, getLatestRunningRun, listRequestsByRun)
+import           Hh200.Database (initDb, listRuns, getRunById, getLatestRunningRun, getRunScript, listRequestsByRun)
 import           Hh200.Runner (StartError (..), runPlan, startRun)
 
 --------------------------------------------------------------------------------
@@ -101,9 +101,11 @@ dashboardRoutes isDev = do
                     Left err -> do
                         Server.status status500
                         Server.json $ object ["error" .= unpack err]
-                    Right rs ->
+                    Right rs -> do
+                        source <- liftIO $ getRunScript conn (fromIntegral runId)
                         Server.json $ object
                             [ "run" .= row
+                            , "script" .= source
                             , "requests" .= rs
                             ]
 
