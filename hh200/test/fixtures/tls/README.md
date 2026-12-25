@@ -6,9 +6,12 @@ it can't sign anything else.
 
 - `ca.pem`: a self-signed test CA.
 - `server.pem` / `server.key`: issued by `ca.pem` for `localhost` and `127.0.0.1`.
-- `other.pem` / `other.key`: issued by `ca.pem` for `other.test` only. Served on
-  `127.0.0.1`, it must fail hostname verification even with `--cacert ca.pem`.
+- `wrong-host.pem` / `wrong-host.key`: issued by `ca.pem` for `other.test` only.
+  Served on `127.0.0.1`, it must fail hostname verification even with
+  `--cacert ca.pem`.
+- `expired.pem` / `expired.key`: like `server.pem`, but it ran out on 1 January 2021.
 
-All valid for 100 years (until 2126). To regenerate, make a new CA and sign both
-leaf certificates with the same SANs (`openssl req -x509 ...`, then
-`openssl x509 -req ... -extfile` with `subjectAltName`).
+The others are valid from 2020 until 2126. To add or replace one, make a new CA and
+sign every leaf certificate again: `openssl req -x509 ...` for the CA, then
+`openssl x509 -req ... -extfile` with `subjectAltName`, and `-not_before` and
+`-not_after` for the dates (OpenSSL 3.4 or later). Then delete the CA's key.

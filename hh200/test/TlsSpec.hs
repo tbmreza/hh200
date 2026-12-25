@@ -6,14 +6,12 @@
 module TlsSpec (spec) where
 
 import           Control.Concurrent (forkIO, killThread)
-import           Control.Exception (SomeException, bracket, toException, try)
+import           Control.Exception (SomeException, bracket, try)
 import           Control.Monad (forever)
 import           Data.List (isInfixOf, isPrefixOf)
 import qualified Data.Text as Text
-import qualified Network.HTTP.Client as HC
 import qualified Network.Socket as NS
 import qualified Network.Socket.ByteString as NBS
-import qualified Network.TLS as TLS
 import qualified Network.Wai.Handler.Warp as Warp
 import qualified Network.Wai.Handler.WarpTLS as WarpTLS
 import           System.FilePath ((</>))
@@ -21,7 +19,6 @@ import           Test.Tasty
 import           Test.Tasty.HUnit
 import qualified Web.Scotty as S
 
-import           Hh200.Execution (describeHttpException)
 import qualified Hh200.Http as Http
 import           Hh200.Inputs (RunInputs (..), defaultRunInputs)
 import           Support.Script (compiledAt, loopbackSocket)
@@ -29,67 +26,68 @@ import           Support.Verdict (Outcome (..), fixtureApp, outcomeOf)
 
 spec :: TestTree
 spec = testGroup "TLS"
-  [ testCase "a server whose CA isn't trusted is refused, and says why" $ do
-      (o, msg) <- runTls Http.defaultTlsOptions "server" getJson
-      assertEqual "outcome" HttpErr o
-      assertBool ("unknown CA, got: " ++ msg) ("certificate has unknown CA" `isInfixOf` msg)
-  , testCase "--cacert trusts the CA; the request succeeds" $ do
-      (o, msg) <- runTls trustCa "server" getJson
-      assertEqual ("outcome (" ++ msg ++ ")") Ok o
-  , testCase "--cacert works with the host name too" $ do
-      (o, msg) <- runTls trustCa "server" "GET https://localhost:PORT/json\nHTTP 200\n{\"a\": 1}\n"
-      assertEqual ("outcome (" ++ msg ++ ")") Ok o
-  , testCase "--cacert still checks the host name against the certificate" $ do
-      (o, msg) <- runTls trustCa "other" getJson
-      assertEqual "outcome" HttpErr o
-      assertBool ("a name mismatch, got: " ++ msg) ("NameMismatch" `isInfixOf` msg)
-  , testCase "--insecure accepts an untrusted certificate" $ do
-      (o, msg) <- runTls Http.defaultTlsOptions { Http.tlsInsecure = True } "other" getJson
-      assertEqual ("outcome (" ++ msg ++ ")") Ok o
-  , testCase "--insecure warns; the default doesn't" $ do
-      assertBool "warns" (not (null (Http.tlsWarnings Http.defaultTlsOptions { Http.tlsInsecure = True })))
-      assertEqual "quiet by default" [] (Http.tlsWarnings Http.defaultTlsOptions)
-  , testCase "a --cacert path without certificates is a readable error" $ do
-      missing <- Http.loadCaStore (tlsFixture "nope.pem")
-      notPem <- Http.loadCaStore (tlsFixture "README.md")
-      ok <- Http.loadCaStore (tlsFixture "ca.pem")
-      assertBool "missing file" (either ("nope.pem" `Text.isInfixOf`) (const False) missing)
-      assertBool "not PEM" (either ("README.md" `Text.isInfixOf`) (const False) notPem)
-      assertBool "ca.pem loads" (either (const False) (const True) ok)
-  , testCase "a bad --cacert fails each manager a factory makes, not the factory" $ do
-      newMgr <- Http.managerFactory Http.defaultTlsOptions { Http.tlsCaCerts = [tlsFixture "nope.pem"] }
-      first <- try newMgr
-      second <- try newMgr
-      let names (r :: Either SomeException Http.Manager) = either (("nope.pem" `isInfixOf`) . show) (const False) r
-      assertBool "the first manager fails, naming the path" (names first)
-      assertBool "so does the next" (names second)
-  , testCase "https:// speaks TLS: against a plain-HTTP server it is a TLS error" $ do
-      (o, msg) <- plainHttpServer $ \port -> run Http.defaultTlsOptions port getJson
-      assertEqual "outcome" HttpErr o
-      assertBool ("a TLS failure, got: " ++ msg) ("TLS: " `isPrefixOf` msg)
-  , testCase "an expired certificate reads as such" $ do
-      req <- HC.parseRequest "https://127.0.0.1:1/"
-      let expired = TLS.HandshakeFailed (TLS.Error_Protocol "certificate has expired" TLS.CertificateExpired)
-      describeHttpException (HC.HttpExceptionRequest req (HC.InternalException (toException expired)))
-          @?= "TLS: handshake failed: certificate has expired"
+  [ testGroup "which servers are trusted"
+      [ trusts "a CA given with --cacert" withCa "server" "127.0.0.1"
+      , trusts "the same, by host name" withCa "server" "localhost"
+      , trusts "any certificate, with --insecure" insecure "wrong-host" "127.0.0.1"
+      , refuses "an unknown CA" Http.defaultTlsOptions "server" "127.0.0.1" "certificate has unknown CA"
+      , refuses "another host's certificate, even with --cacert" withCa "wrong-host" "127.0.0.1" "NameMismatch"
+      , refuses "an expired certificate, even with --cacert" withCa "expired" "127.0.0.1" "certificate has expired"
+      ]
+  , testGroup "what the user is told"
+      [ testCase "https:// to a plain-HTTP server is a TLS error" $ do
+          (o, msg) <- plainHttpServer $ \port -> get Http.defaultTlsOptions "127.0.0.1" port
+          assertEqual "outcome" HttpErr o
+          assertBool ("a TLS failure, got: " ++ msg) ("TLS: " `isPrefixOf` msg)
+      , testCase "--insecure has a warning; the default doesn't" $ do
+          assertBool "warns" (not (null (Http.tlsWarnings insecure)))
+          assertEqual "quiet by default" [] (Http.tlsWarnings Http.defaultTlsOptions)
+      ]
+  , testGroup "a --cacert file that can't be used"
+      [ testCase "missing or without certificates, it is named in the error" $ do
+          missing <- Http.loadCaStore (tlsFixture "nope.pem")
+          notPem <- Http.loadCaStore (tlsFixture "README.md")
+          ok <- Http.loadCaStore (tlsFixture "ca.pem")
+          assertBool "missing file" (either ("nope.pem" `Text.isInfixOf`) (const False) missing)
+          assertBool "not PEM" (either ("README.md" `Text.isInfixOf`) (const False) notPem)
+          assertBool "ca.pem loads" (either (const False) (const True) ok)
+      , testCase "it fails each manager a factory makes, not the factory" $ do
+          newMgr <- Http.managerFactory Http.defaultTlsOptions { Http.tlsCaCerts = [tlsFixture "nope.pem"] }
+          first <- try newMgr
+          second <- try newMgr
+          let names (r :: Either SomeException Http.Manager) = either (("nope.pem" `isInfixOf`) . show) (const False) r
+          assertBool "the first manager fails, naming the path" (names first)
+          assertBool "so does the next" (names second)
+      ]
   ]
   where
-    trustCa = Http.defaultTlsOptions { Http.tlsCaCerts = [tlsFixture "ca.pem"] }
-    getJson = "GET https://127.0.0.1:PORT/json\nHTTP 200\n{\"a\": 1}\n"
+    withCa = Http.defaultTlsOptions { Http.tlsCaCerts = [tlsFixture "ca.pem"] }
+    insecure = Http.defaultTlsOptions { Http.tlsInsecure = True }
 
--- | Run a script with these options; the outcome, and the message if a request failed.
-run :: Http.TlsOptions -> Int -> String -> IO (Outcome, String)
-run opts port src = compiledAt port src >>= outcomeOf defaultRunInputs { riTls = opts }
+-- | With these options, a request to this host succeeds when the server there
+-- has the named certificate.
+trusts :: String -> Http.TlsOptions -> String -> String -> TestTree
+trusts name opts cert host = testCase ("trusted: " ++ name) $ do
+    (o, msg) <- withTlsServer cert (get opts host)
+    assertEqual ("outcome (" ++ msg ++ ")") Ok o
 
--- | 'run' against 'fixtureApp' served with the named certificate.
-runTls :: Http.TlsOptions -> String -> String -> IO (Outcome, String)
-runTls opts cert src = withTlsServer cert $ \port -> run opts port src
+-- | The request fails, with this reason in the message.
+refuses :: String -> Http.TlsOptions -> String -> String -> String -> TestTree
+refuses name opts cert host reason = testCase ("refused: " ++ name) $ do
+    (o, msg) <- withTlsServer cert (get opts host)
+    assertEqual "outcome" HttpErr o
+    assertBool (show reason ++ " in: " ++ msg) (reason `isInfixOf` msg)
+
+-- | Request a page over HTTPS; the outcome, and the message if that failed.
+get :: Http.TlsOptions -> String -> Int -> IO (Outcome, String)
+get opts host port = do
+    script <- compiledAt port ("GET https://" ++ host ++ ":PORT/json\nHTTP 200\n{\"a\": 1}\n")
+    outcomeOf defaultRunInputs { riTls = opts } script
 
 tlsFixture :: FilePath -> FilePath
 tlsFixture name = "test/fixtures/tls" </> name
 
--- | Serve 'fixtureApp' over HTTPS on 127.0.0.1 with the named certificate
--- (@server@ for localhost/127.0.0.1, @other@ for other.test).
+-- | Serve 'fixtureApp' over HTTPS on 127.0.0.1 with the named certificate.
 withTlsServer :: String -> (Int -> IO a) -> IO a
 withTlsServer cert k = do
     app <- S.scottyApp fixtureApp
