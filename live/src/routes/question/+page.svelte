@@ -3,14 +3,20 @@
 	import AnswerCard from '$lib/components/AnswerCard.svelte';
 	import AskedQuote from '$lib/components/AskedQuote.svelte';
 	import LineDetails from '$lib/components/LineDetails.svelte';
-	import { inWords, linesFor, overdue, phraseTag, readiness, summarize } from '$lib/questions';
+	import { inWords, linesFor, loadLines, overdue, parseSeconds, phraseTag, readiness, summarize, trying } from '$lib/questions';
 	import type { AskedPart, Line, QuestionDetail } from '$lib/types';
 
 	let { data }: { data: { path: string; question: QuestionDetail } } = $props();
 
 	// The page's own reads, newer than what it was opened with.
 	let fresh = $state<QuestionDetail | null>(null);
-	const q = $derived(fresh?.path === data.question.path ? fresh : data.question);
+	const file = $derived(fresh?.path === data.question.path ? fresh : data.question);
+
+	// Another `within` to try. Only ticking writes it to the file.
+	let typed = $state<string | null>(null);
+	const tried = $derived(typed === null ? null : parseSeconds(typed));
+	const q = $derived({ ...file, ...trying(file, tried) });
+	const fileLines = $derived(loadLines(file.source));
 	const latest = $derived(q.runs[0]);
 	const running = $derived(latest?.run.status === 'running' && !overdue(latest, Date.now()));
 	const finished = $derived(q.runs.find((r) => r.run.status !== 'running'));
@@ -66,7 +72,12 @@
 	}
 
 	const agree = (line: Line, agreed: boolean) =>
-		act(() => setAgreed({ path: q.path, source: q.source, line: line.text, agreed }));
+		act(async () => {
+			const kept = file.lines.find((l) => l.name === line.name)?.text ?? line.text;
+			const within = line.text === kept ? undefined : `${tried}s`;
+			await setAgreed({ path: file.path, source: file.source, line: kept, agreed, within });
+			if (line.name === 'within') typed = null;
+		});
 	const run = () => act(() => startRun({ name: '', script: q.path, nvu: 1, duration: 0, rampUp: 0 }));
 
 	// Follow the run, and the file as it is saved in an editor.
@@ -151,12 +162,23 @@
 		<section class="card details">
 			<LineDetails
 				{busy}
+				fileWithin={(file.withinMs ?? 0) / 1000}
+				bind:typed
 				onagree={agree}
 				words={selectedPart?.text ?? null}
 				lines={selectedLine ? [selectedLine] : selectedPart ? linesFor(selectedPart, q.lines) : []}
 			/>
 		</section>
 	{/if}
+{/if}
+
+{#if fileLines.length > 0}
+	<section class="file" aria-label="The file's load lines">
+		<h2>In {q.path} now</h2>
+		{#each fileLines as line, i (i)}
+			<div class:agreed={/^\s*agreed:/.test(line)} class:heading={/^\s*\[/.test(line)}>{line}</div>
+		{/each}
+	</section>
 {/if}
 
 {#if latest?.run.status === 'running'}
@@ -194,11 +216,6 @@
 		{#if q.runCount > q.runs.length}<p class="path">The latest {q.runs.length} of {q.runCount}.</p>{/if}
 	</div>
 {/if}
-
-<details class="source">
-	<summary>{q.path} now</summary>
-	<pre>{q.source}</pre>
-</details>
 
 <style>
 	.up {
@@ -293,20 +310,31 @@
 		color: var(--accent-text);
 		font-weight: 600;
 	}
-	.source {
-		margin-top: 2rem;
-		color: #64748b;
-		font-size: 0.88rem;
-	}
-	.source summary {
-		cursor: pointer;
-	}
-	.source pre {
-		overflow-x: auto;
-		padding: 1rem 1.25rem;
+	.file {
+		margin-top: 1.25rem;
+		padding: 1rem 0 1.15rem;
 		border-radius: 1rem;
 		background: #111827;
 		color: #dbe2ec;
-		font-size: 0.82rem;
+		font: 0.9rem/1.6 ui-monospace, 'JetBrains Mono', Menlo, monospace;
+	}
+	.file h2 {
+		margin: 0;
+		padding: 0 1.25rem 0.5rem;
+		color: white;
+		font: 600 0.95rem system-ui, sans-serif;
+	}
+	.file div {
+		min-height: 1.6em;
+		padding: 0 1.25rem;
+		overflow-wrap: anywhere;
+		white-space: pre-wrap;
+	}
+	.file .heading {
+		color: #9fb0c9;
+	}
+	.file .agreed {
+		background: #3b2a1e;
+		color: #ffd9c7;
 	}
 </style>

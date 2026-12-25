@@ -44,43 +44,48 @@ export function phraseTag(part: AskedPart, lines: Line[]): { tone: Tone; label: 
 	return { tone: 'same', label: 'same' };
 }
 
-export const differenceLabel: Record<Tone, string> = {
-	same: 'Same',
-	easier: 'Easier than the words',
-	added: 'Added by us',
-	agreed: 'Agreed',
-};
+// The reading with another `within` than the file's, which nobody has agreed to.
+export function trying(reading: Reading, seconds: number | null): Reading {
+	if (seconds === null || seconds * 1000 === reading.withinMs) return reading;
+	const lines = reading.lines.map((line): Line => {
+		if (line.name !== 'within') return line;
+		return {
+			...line,
+			text: `within: ${seconds}s`,
+			difference: seconds === 0 ? 'same' : line.linked ? 'easier' : 'added',
+			agreement: line.agreement && { ...line.agreement, covers: false },
+		};
+	});
+	return { ...reading, lines };
+}
 
-export const lineTone = toneOf;
+// Whole seconds from 0 to 600, or null.
+export function parseSeconds(typed: string): number | null {
+	const text = typed.trim();
+	return /^\d{1,3}$/.test(text) && Number(text) <= 600 ? Number(text) : null;
+}
 
-// What accepting a line means, for whoever has to accept it.
-export function consequences(line: Line): [label: string, text: string][] {
-	const value = spaced(valueOf(line));
-	if (line.difference === 'same') return [];
-	if (line.name === 'users') {
-		return [
-			['Why', 'The question doesn’t give this number.'],
-			['Fine if', 'No more people than that will come.'],
-		];
+// The [Load] and [Specs] lines of a document, which are what ticking changes.
+export function loadLines(source: string): string[] {
+	const shown: string[] = [];
+	let fence = '';
+	let inside = false;
+	for (const line of source.split(/\r?\n/)) {
+		if (!fence) {
+			fence = line.match(/^(`{3,}|~{3,})hhs\s*$/)?.[1] ?? '';
+			continue;
+		}
+		if (line.startsWith(fence)) {
+			fence = '';
+			inside = false;
+			continue;
+		}
+		if (/^\s*\[(Load|Specs)\]/.test(line)) inside = true;
+		else if (/^\s*(\[|[A-Za-z]+\s+(https?:|\{\{))/.test(line)) inside = false;
+		if (inside) shown.push(line);
 	}
-	if (line.name === 'within') {
-		return [
-			['Could miss', 'Trouble that only shows when everyone arrives at the same moment.'],
-			['Fine if', `People really arrive spread over ${value} or more.`],
-			['Not fine if', 'There’s a countdown or a fixed opening time.'],
-		];
-	}
-	if (line.name === 'failed') {
-		return [
-			['Could miss', 'A problem that only hits a few users.'],
-			['Fine if', `It’s acceptable that ${inWords(line)}.`],
-		];
-	}
-	return [
-		['Why', 'The question doesn’t say how fast is fast enough.'],
-		['Fine if', `Waiting ${value} is acceptable, and ${100 - Number(line.name.slice(1))}% may wait longer.`],
-		['Not fine if', 'People were promised something faster, or slower is fine too.'],
-	];
+	while (shown.at(-1)?.trim() === '') shown.pop();
+	return shown;
 }
 
 // What the document still needs before a pass can be a plain yes.

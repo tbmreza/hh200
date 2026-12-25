@@ -23,11 +23,11 @@ import           Control.Exception (try, IOException)
 import qualified Data.ByteString.Lazy.Char8 as L8
 import           Data.Bifunctor (first)
 import           Data.Char (toLower)
-import           Data.List (find, isPrefixOf)
+import           Data.List (find, isPrefixOf, sortOn)
 import           Data.Text (Text)
 import qualified Data.Text as Text
 import qualified Data.Text.Encoding as TE
-import           Data.Maybe (isJust, listToMaybe)
+import           Data.Maybe (isJust)
 import           Data.Text.Encoding.Error (lenientDecode)
 
 import Hh200.Types (Agreement (..), DiagCode (..), Load (..), Phrase (..), quPhrases, Script(..), HostInfo(..), Snippet(..), defaultHostInfo, SrcPos, SrcSpan(..), DocIndex(..), Diagnostic(..), parseCount, parseDuration, trimQuotes)
@@ -97,42 +97,61 @@ parseNamed name src
         Right doc -> (>>= withQuestions (docQuotes doc)) <$> parseWithDiagnostics (docScript doc)
     | otherwise = parseWithDiagnostics src
 
--- | A document with this line of @[Load]@ or @[Specs]@ agreed to at this time,
--- or with its agreement removed. The line is given as 'rdText' has it. Only
--- the @agreed@ line changes: anything else is refused.
-withAgreement :: Text -> Text -> Maybe Text -> Text -> IO (Either Text Text)
-withAgreement name wanted agreedAt src = do
+-- | What to do to a line's agreement.
+data AgreementEdit
+    = Agreed Text                    -- ^ at this time
+    | AgreedInstead Text Text        -- ^ to this value of @within@, which the line gets too, at this time
+    | NotAgreed
+
+-- | A document with the agreement to this line of @[Load]@ or @[Specs]@
+-- written, replaced or removed. The line is given as 'settingText' has it.
+-- Refused if anything else in the script would change.
+withAgreement :: Text -> Text -> AgreementEdit -> Text -> IO (Either Text Text)
+withAgreement name wanted edit src = do
     before <- parseNamed name src
     case before of
-        Right old | Just load <- scriptLoad old, Just new <- edited load -> do
+        Right old | Just load <- scriptLoad old
+                  , Just was <- find ((== wanted) . settingText) (loadSettings load)
+                  , Just now <- changed was
+                  , Just new <- edited was -> do
             after <- parseNamed name new
             pure $ case after of
-                Right script | scriptAsked script == scriptAsked old, scriptLoad script == Just (expected load) -> Right new
+                Right script | scriptAsked script == scriptAsked old
+                             , (inOrder <$> scriptLoad script) == Just (inOrder (expected was now load)) -> Right new
                 _ -> refused
         _ -> pure refused
   where
     refused = Left ("can't change the agreement to \"" <> wanted <> "\" here: edit the document by hand")
-    target load = find ((== wanted) . settingText) (loadSettings load)
-    agreement s at = Agreement { agValue = settingValue s, agBy = Nothing, agAt = at }
+    inOrder load = load { loadAgreed = sortOn fst (loadAgreed load) }
 
-    edited load = do
-        s <- target load
+    changed was = case (edit, was) of
+        (AgreedInstead value _, Within _) -> Within <$> parseWithin value
+        (AgreedInstead _ _, _) -> Nothing
+        _ -> Just was
+    agreement was = case edit of
+        Agreed at -> Just (Agreement (settingValue was) Nothing at)
+        AgreedInstead value at -> Just (Agreement value Nothing at)
+        NotAgreed -> Nothing
+    expected was now load = load
+        { loadWithin = case now of { Within w -> w; _ -> loadWithin load }
+        , loadAgreed = [ (settingKey was, a) | Just a <- [agreement was] ] ++ filter ((/= settingKey was) . fst) (loadAgreed load) }
+
+    edited was = do
         doc <- either (const Nothing) Just (readDocument src)
         tokens <- either (const Nothing) Just (scanSafe (Text.unpack (docScript doc)))
-        ls <- either (const Nothing) Just (settingLines tokens)
-        l <- listToMaybe [ l | l <- ls, slKey l == settingKey s ]
-        let numbered = [ (n, t) | (n, t) <- zip [1 ..] (Text.splitOn "\n" src), Just n /= (fst <$> slAgreed l) ]
-            line t at = Text.takeWhile (`elem` (" \t" :: String)) t <> "agreed: " <> agValue (agreement s at) <> " at " <> at
-                <> (if "\r" `Text.isSuffixOf` t then "\r" else "")
-        Just (Text.intercalate "\n" (concat [ t : [ line t at | n == slLine l, Just at <- [agreedAt] ] | (n, t) <- numbered ]))
-
-    expected load = case target load of
-        Nothing -> load
-        Just s -> load { loadAgreed = concat
-            [ case agreedAt of
-                Just at | key == settingKey s -> [(key, agreement s at)]
-                _ -> [ (key, a) | key /= settingKey s, Just a <- [lookup key (loadAgreed load)] ]
-            | key <- map settingKey (loadSettings load) ] }
+        l <- find ((== settingKey was) . slKey) =<< either (const Nothing) Just (settingLines tokens)
+        Just $ Text.intercalate "\n" $ concat
+            [ if n == slLine l then revalued t : [ agreedLine t a | Just a <- [agreement was] ] else [t]
+            | (n, t) <- zip [1 ..] (Text.splitOn "\n" src), Just n /= (fst <$> slAgreed l) ]
+    revalued t = case edit of
+        AgreedInstead value _ ->
+            let (label, rest) = Text.breakOnEnd ":" t
+                (space, old) = Text.span (`elem` blanks) rest
+            in label <> space <> value <> Text.dropWhile (`notElem` blanks) old
+        _ -> t
+    agreedLine t a = Text.takeWhile (`elem` blanks) t <> "agreed: " <> agValue a <> " at " <> agAt a
+        <> (if "\r" `Text.isSuffixOf` t then "\r" else "")
+    blanks = " \t\r" :: String
 
 -- | Put a document's questions in its script, if they link to lines it has.
 withQuestions :: [Quote] -> Script -> Either [Diagnostic] Script

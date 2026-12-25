@@ -149,7 +149,7 @@ benchmark must replace.
 | Ephemeral ports, per source address | 28,232 (d), counted per destination | 16,384 (d), one pool shared by all destinations and every other app | NAT mode: Linux's range, then Windows' NAT (e). Mirrored mode: a 4,096-port slice of Windows' range (m); widening it risks collisions with Windows |
 | Connection tracking | only with `nf_conntrack` loaded (Docker, firewalls): `nf_conntrack_max`, 64k–256k (d) | none for plain outbound (e) | 262,144 (m), plus the Windows stack in mirrored mode (unknown) |
 | Handshake CPU | limits ramp-up speed, not the count: low thousands of TLS handshakes/s per core (e) | same | same |
-| Memory per connection | a few KB of kernel memory per idle socket (e), plus hh200's: see WSL2 | not yet measured | hh200: ~58 KB live heap and 110–180 KB RSS per VU (m), so ~1 GB at 10k. The VM gets half of host RAM by default (6 GB on the dev machine (m)) |
+| Memory per connection | a few KB of kernel memory per idle socket (e), plus hh200's: see WSL2 | not yet measured | hh200: ~58 KB live heap and 110–180 KB RSS per VU (m, up to 4,000 connections), so 1.1–1.8 GB at 10k (e). The VM gets half of host RAM by default (6 GB on the dev machine (m)) |
 | File descriptors / handles | soft limit often 1,024 (d) | bounded by memory | 1,048,576 on the dev machine (m) |
 | GHC I/O manager | epoll | the default manager may block an OS thread per waiting socket call (unverified); WinIO (`+RTS --io-manager=native`) doesn't | epoll |
 
@@ -176,12 +176,16 @@ What 10k means on each platform:
    | 1 | 0.05 s | 180 | 67 MB | | 0.1 | 4% |
    | 1,000 | 0.42 s | 4,976 | 229 MB | 57 KB | 3.2 | 10% |
    | 4,000 | 0.97 s | 4,587 | 488 MB | 61 KB | 3.5 | 22% |
-   | 10,000 | never (4,094 open) | 3,481 | 964 MB | 55 KB | | |
+   | 10,000 | never (4,094 open) | 3,481 | 964 MB | | | |
 
    - **Ports bind first on mirrored WSL2**, as the table predicted: 10k VUs never got past 4,094
      open connections.
-   - **Memory doesn't bind at 10k**: ~1 GB. What the 58 KB of live heap per VU is hasn't been
-     looked at (thread stacks, `http-client` buffers, the per-iteration `Env`, item 7).
+   - **Memory at 10k isn't measured yet.** The 10,000 row holds only 4,094 connections; its other
+     VUs were failing to connect, so its 964 MB isn't the cost of 10k connections (and it has no
+     per-VU figure). The 1,000 and 4,000 rows suggest 1.1–1.8 GB, which would fit. Rerun it where
+     10k connections open (Linux, or `networkingMode=nat`).
+     What the 58 KB of live heap per VU is hasn't been looked at (thread stacks,
+     `http-client` buffers, the per-iteration `Env`, item 7).
    - **Throughput stops at ~5k req/s, whatever the VU count**, with 3.5 of 20 cores busy and GC
      under a quarter of that, so something serializes. Suspects: the capture path (one shared
      `TQueue` and sequence `TVar` for every request, one SQLite writer; item 6), and the

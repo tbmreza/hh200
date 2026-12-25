@@ -11,7 +11,8 @@
 -- * time until the server sees N connections open at once;
 -- * requests/s once they are (over the whole run if they never are);
 -- * peak RSS (@VmHWM@ in @/proc@) and the RTS's peak live heap, total and per
---   VU above the N = 1 run.
+--   VU above the N = 1 run (left out if the N connections were never all open:
+--   it would average in VUs that hold none).
 --
 -- The server runs in this process, so its memory isn't counted. Each N gets
 -- a fresh server port: connections the last run left in TIME_WAIT hold ports
@@ -35,7 +36,7 @@ import qualified Network.Socket as N
 import qualified Network.Wai as Wai
 import qualified Network.Wai.Handler.Warp as Warp
 import           Options.Applicative
-import           System.Directory (createDirectoryIfMissing, doesFileExist, findExecutable)
+import           System.Directory (createDirectoryIfMissing, doesFileExist, findExecutable, removePathForcibly)
 import           System.Environment (getEnvironment)
 import           System.Exit (ExitCode (..), exitFailure)
 import           System.FilePath ((</>))
@@ -61,12 +62,14 @@ opts = info (helper <*> parser) (fullDesc <> progDesc "Benchmark concurrent conn
         <*> option (eitherReader nvuList) (long "nvu" <> metavar "N,N,..." <> value [1, 1000, 4000, 10000]
                 <> showDefaultWith (const "1,1000,4000,10000")
                 <> help "Virtual users per run. Include 1 to get per-VU costs.")
-        <*> option auto (long "duration" <> metavar "SECS" <> value 20 <> showDefault
+        <*> option (eitherReader positive) (long "duration" <> metavar "SECS" <> value 20 <> showDefault
                 <> help "Length of each run")
         <*> optional (strOption (long "keep" <> metavar "DIR"
-                <> help "Keep each run's script, stdout, stderr, RTS stats and database in DIR"))
+                <> help "Keep each run's script, stdout, stderr, RTS stats and database in DIR, replacing an earlier benchmark's"))
     nvuList s = maybe (Left "expected a comma-separated list of positive numbers") Right
-        (mapM (\w -> readMaybe w >>= \n -> if n > 0 then Just n else Nothing) (splitOn ',' s))
+        (mapM positiveInt (splitOn ',' s))
+    positive = maybe (Left "expected a positive whole number") Right . positiveInt
+    positiveInt w = readMaybe w >>= \n -> if n > 0 then Just n else Nothing
 
 splitOn :: Char -> String -> [String]
 splitOn c s = case break (== c) s of
@@ -207,9 +210,12 @@ runOne bin dir duration n = withServer $ \srv -> do
         rtsStats = file "rts"
         outFile = file "out"
         errFile = file "err"
+        dbFile = file "run" ++ ".db"
+    -- With --keep, an earlier benchmark may have left its database here.
+    forM_ ["", "-wal", "-shm"] $ \suffix -> removePathForcibly (dbFile ++ suffix)
     writeFile script ("GET http://127.0.0.1:" ++ show (srvPort srv) ++ "/\nHTTP 200\n")
     environment <- getEnvironment
-    let ours = [("HH200_SQLITE", file "run" ++ ".db"), ("HH200_CONTROL_SOCKET", file "ctl" ++ ".sock")]
+    let ours = [("HH200_SQLITE", dbFile), ("HH200_CONTROL_SOCKET", file "ctl" ++ ".sock")]
         env' = ours ++ filter ((`notElem` map fst ours) . fst) environment
         args = [ script, "--nvu", show n, "--duration", show duration
                , "+RTS", "-t" ++ rtsStats, "--machine-readable", "-RTS" ]
@@ -322,6 +328,7 @@ printResults results = do
             b <- base
             v <- f r
             bv <- f b
+            _ <- rConnectedIn r
             if rNvu r > 1 then Just (fromIntegral (v - bv) / fromIntegral (rNvu r - 1) :: Double) else Nothing
     putStrLn "## Results\n"
     putStrLn "| VUs | all connected after | peak open | requests | req/s | peak RSS | RSS per VU | peak live heap | heap per VU | cores busy | GC share of CPU | exit |"

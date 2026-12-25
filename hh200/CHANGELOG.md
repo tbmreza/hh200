@@ -20,7 +20,8 @@ and this project adheres to the
   its latest run. A question's page shows how each phrase was tested and who agreed, runs it, and has the
   answer as a page to download. Runs from the command line and the dashboard both count.
 - A checkbox on a question's page agrees to a difference: it writes `agreed: 10s at` and the time below the
-  line in the document, and unticking deletes that line. A document that changed meanwhile is left alone.
+  line in the document, and unticking deletes that line. Another number of seconds can be tried
+  first; ticking writes it as `within`. A document that changed meanwhile is left alone.
 - The dashboard runs `[Load]` scripts, and each such run keeps its verdict.
 - Each recorded run keeps a copy of its script; `/api/runs/:id` returns it as `script`.
 

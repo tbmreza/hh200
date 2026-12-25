@@ -47,10 +47,10 @@ export async function getQuestion(
 }
 
 // Write an `agreed:` line below a line of the document, or delete the one it
-// has. `source` is the document as it was shown: the server refuses if the file
+// has. `within` agrees to another value of that line, which is written too. `source` is the document as it was shown: the server refuses if the file
 // has changed since.
 export async function setAgreed(
-	request: { path: string; source: string; line: string; agreed: boolean },
+	request: { path: string; source: string; line: string; agreed: boolean; within?: string },
 	fetchImpl: FetchLike = fetch
 ): Promise<QuestionDetail> {
 	return asJson<QuestionDetail>(

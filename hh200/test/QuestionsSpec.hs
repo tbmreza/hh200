@@ -111,6 +111,20 @@ spec = testGroup "Questions"
             permissions @?= 0o640
             listDirectory root >>= (@?= ["a.hhs.md"])
 
+    , testCase "ticking another number for within writes both, wherever the line is" $ do
+        let swapped = T.replace "users: 2\nwithin: 100ms\nagreed: 100ms by Dana at 2026-12-25\n" "within:  100ms\nagreed: 100ms by Dana at 2026-12-25\nusers: 2\nagreed: 2 at 2026-12-24\n" (asking 1)
+        withRoot [("a.hhs.md", swapped)] $ \root _ -> do
+            let try' line value = agreeingTo value root "a.hhs.md" line True =<< readUtf8 (root </> "a.hhs.md")
+            (status, q) <- try' "within: 100ms" (Just "60s")
+            [at] <- pure [ at | l <- items (q ! "lines"), l ! "name" == "within", String at <- [l ! "agreement" ! "at"] ]
+            (status, q ! "withinMs") @?= (200, Number 60000)
+            let written = T.replace "within:  100ms\nagreed: 100ms by Dana at 2026-12-25" ("within:  60s\nagreed: 60s at " <> at) swapped
+            readUtf8 (root </> "a.hhs.md") >>= (@?= written)
+            refused <- mapM (fmap fst . uncurry try')
+                [("within: 1m", Just "soon"), ("within: 1m", Just "5s\nusers: 9"), ("users: 2", Just "3s")]
+            refused @?= [422, 422, 422]
+            readUtf8 (root </> "a.hhs.md") >>= (@?= written)
+
     , testCase "a tick writes nothing when the document has changed, has no such line, or isn't one" $
         withRoot [("in/a.hhs.md", asking 1), ("out.hhs.md", asking 1), ("in/b.hhs", asking 1)] $ \root _ -> do
             let refusal path line seen = (\(status, e) -> (status, e ! "error" /= Null)) <$> agreeing (root </> "in") path line True seen
@@ -151,8 +165,12 @@ withRoot files act = withTestDb False $ withSocketPath $ \_ -> withTempDir $ \ro
 
 -- | Tick or untick a line, having seen this text.
 agreeing :: FilePath -> FilePath -> Text -> Bool -> Text -> IO (Int, Value)
-agreeing root path line agreed seen = withEnvVar "HH200_SCRIPT_ROOT" root $ withDashboard False $ \mgr port -> do
-    r <- postLbs mgr port "/api/question/agree" (encode (object ["path" .= path, "source" .= seen, "line" .= line, "agreed" .= agreed]))
+agreeing = agreeingTo Nothing
+
+-- | With another value for @within@.
+agreeingTo :: Maybe Text -> FilePath -> FilePath -> Text -> Bool -> Text -> IO (Int, Value)
+agreeingTo value root path line agreed seen = withEnvVar "HH200_SCRIPT_ROOT" root $ withDashboard False $ \mgr port -> do
+    r <- postLbs mgr port "/api/question/agree" (encode (object ["path" .= path, "source" .= seen, "line" .= line, "agreed" .= agreed, "within" .= value]))
     pure (statusCode (HC.responseStatus r), json (HC.responseBody r))
 
 -- | The file's exact text: 'TIO.readFile' depends on the locale.

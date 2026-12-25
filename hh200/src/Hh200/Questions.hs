@@ -14,7 +14,7 @@ module Hh200.Questions
 
 import           Control.Exception (IOException, SomeException, bracketOnError, try)
 import           Control.Monad (filterM)
-import           Data.Aeson (FromJSON (..), Value (..), decodeStrict, object, withObject, (.:), (.=))
+import           Data.Aeson (FromJSON (..), Value (..), decodeStrict, object, withObject, (.:), (.:?), (.=))
 import           Data.Aeson.Types (Pair)
 import qualified Data.ByteString as BS
 import           Data.List (sort)
@@ -33,7 +33,7 @@ import           Hh200.Agreement (Difference (..), Reading (..), readings, setti
 import           Hh200.Database (RunRow (..), countRequests, getRunScript, getRunVerdict, runsOfScript)
 import           Hh200.Document (docTitle, isDocument, readDocument)
 import           Hh200.Runner (resolveScriptPath, scriptRoot)
-import           Hh200.Scanner (analyzeSource, withAgreement)
+import           Hh200.Scanner (AgreementEdit (..), analyzeSource, withAgreement)
 import           Hh200.Types (Agreement (..), Load (..), Part (..), Phrase (..), Question (..), Script (..))
 
 -- | Every document under the script root, with its latest run.
@@ -80,11 +80,12 @@ data AgreeRequest = AgreeRequest
     , agSeen   :: Text  -- ^ the document as whoever ticked it saw it
     , agLine   :: Text  -- ^ the line's text, as in @lines@
     , agAgreed :: Bool
+    , agWithin :: Maybe Text  -- ^ what @within@ becomes, if not the value it has
     }
 
 instance FromJSON AgreeRequest where
     parseJSON = withObject "AgreeRequest" $ \o ->
-        AgreeRequest <$> o .: "path" <*> o .: "source" <*> o .: "line" <*> o .: "agreed"
+        AgreeRequest <$> o .: "path" <*> o .: "source" <*> o .: "line" <*> o .: "agreed" <*> o .:? "within"
 
 data AgreeError
     = NoDocument Text
@@ -103,11 +104,14 @@ agree req = do
             exists <- doesFileExist path
             if not (exists && isDocument path) then pure (Left (NoDocument ("no such document: " <> Text.pack (agPath req)))) else do
                 now <- Text.pack . formatTime defaultTimeLocale "%Y-%m-%d %H:%M %Ez" <$> getZonedTime
-                edited <- withAgreement (Text.pack path) (agLine req) (if agAgreed req then Just now else Nothing) (agSeen req)
+                edited <- withAgreement (Text.pack path) (agLine req) (edit now) (agSeen req)
                 case edited of
                     Left e -> pure (Left (CannotAgree e))
                     Right new -> either (\(e :: IOException) -> Left (CannotAgree (Text.pack (show e)))) id <$> try (save path new)
   where
+    edit now
+        | not (agAgreed req) = NotAgreed
+        | otherwise = maybe (Agreed now) (`AgreedInstead` now) (agWithin req)
     save path new = do
         current <- BS.readFile path
         if current /= TE.encodeUtf8 (agSeen req)

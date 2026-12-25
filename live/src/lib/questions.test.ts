@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 import type { Answer, Line, Reading, Verdict } from './types';
 import { answerToHtml } from './export';
-import { consequences, inWords, notShown, overdue, phraseTag, readiness, summarize } from './questions';
+import { inWords, loadLines, notShown, overdue, parseSeconds, phraseTag, readiness, summarize, trying } from './questions';
 
 const line = (text: string, difference: Line['difference'], agreement: Line['agreement'] = null): Line => ({
 	name: text.match(/^\w+/)![0],
@@ -78,9 +78,23 @@ describe('before a run', () => {
 		expect(readiness(reading([]))).toContain('no [Load]');
 	});
 
-	test('a percentile says how many may wait longer', () => {
-		expect(consequences(added)).toContainEqual(['Fine if', 'Waiting 1 s is acceptable, and 5% may wait longer.']);
-		expect(consequences(same)).toEqual([]);
+	test('trying another number shows it as not agreed, until it is the file’s', () => {
+		const asked = reading([same, line('within: 10s', 'easier', byDana('10s', true))]);
+		const tried = trying(asked, 1);
+		expect(tried.lines[1]).toMatchObject({ text: 'within: 1s', difference: 'easier', agreement: { covers: false } });
+		expect(readiness(tried)).toStartWith('One difference');
+		expect(trying(asked, 0).lines[1]!.difference).toBe('same');
+		expect(trying(asked, 10)).toBe(asked);
+		expect(trying(asked, null)).toBe(asked);
+	});
+
+	test('only whole seconds up to 600 can be tried', () => {
+		expect(['0', ' 60 ', '600', '601', '', '1.5', '-1', '5s'].map(parseSeconds)).toEqual([0, 60, 600, null, null, null, null, null]);
+	});
+
+	test('the file’s load lines are found among the rest', () => {
+		const source = '# A\n[Load]\n\n```hhs\n[Load]\r\nusers: 2\r\n```\n\nText\n\n````hhs\n[Specs]\nfailed == 0\nagreed: 0 at 2026-12-25\n\nPOST http://x/\n[Form]\na: b\n````\n';
+		expect(loadLines(source)).toEqual(['[Load]', 'users: 2', '[Specs]', 'failed == 0', 'agreed: 0 at 2026-12-25']);
 	});
 });
 
