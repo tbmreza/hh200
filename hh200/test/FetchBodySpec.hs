@@ -15,8 +15,6 @@ import           Control.Monad (forM_, forever, void)
 import qualified Data.ByteString as BS
 import           Data.ByteString.Builder (byteString, intDec)
 import qualified Data.ByteString.Lazy as BL
-import qualified Data.CaseInsensitive as CI
-import           Data.List (sort)
 import           Network.HTTP.Types.Status (status404)
 import qualified Network.Wai as Wai
 import           Network.Wai.Handler.Warp (testWithApplication)
@@ -26,14 +24,14 @@ import           Test.Tasty
 import           Test.Tasty.HUnit
 import qualified Web.Scotty as S
 
-import           DashboardSpec (withTestDb)
-import           ForegroundRunSpec (withStderrCaptured)
 import           Hh200.Database (RequestDetail (..), RequestRow (..), RunRow (..), closeDb, initDb, listRequestsByRun, listRuns)
 import           Hh200.Inputs (RunInputs (..), defaultRunInputs)
 import           Hh200.Runner (fetchBody, runOnce)
-import           Hh200.Scanner (analyze, replaceStr)
+import           Hh200.Scanner (replaceStr)
 import           Hh200.Execution (buildRequest)
-import           Hh200.Types (Script (..), newEnv, snippet)
+import           Hh200.Types (Script (..), newEnv)
+import           Support.Env (withStderrCaptured, withTestDb)
+import           Support.Script (compiledAt, loopbackSocket)
 
 spec :: TestTree
 spec = testGroup "fetchBody (hh200 -o)"
@@ -92,7 +90,7 @@ spec = testGroup "fetchBody (hh200 -o)"
 
     , testCase "recording is by request: a completed run with its request" $
         withServer $ \port -> do
-            script <- compiled port "GET http://127.0.0.1:PORT/script?q=1\n"
+            script <- compiledAt port "GET http://127.0.0.1:PORT/script?q=1\n"
             got <- runOnce (Just ("one-off", "")) defaultRunInputs script
             assertEqual "body" (Just scriptBody) got
             conn <- initDb
@@ -105,18 +103,13 @@ spec = testGroup "fetchBody (hh200 -o)"
 
     , testCase "a recorded one-off that fails is a failed run" $
         withServer $ \port -> do
-            script <- compiled port "GET http://127.0.0.1:PORT/missing\n"
+            script <- compiledAt port "GET http://127.0.0.1:PORT/missing\n"
             got <- runOnce (Just ("one-off", "")) defaultRunInputs script
             assertEqual "body" Nothing got
             conn <- initDb
             runs <- listRuns conn
             closeDb conn
             assertEqual "status" ["failed"] (map runStatus runs)
-
-    , testCase "only the script's headers are sent" $
-        withServer $ \port -> do
-            got <- fetch port "GET http://127.0.0.1:PORT/headers\nX-Mine: 1\n"
-            assertEqual "header names" (Just "accept-encoding,host,x-mine") got
 
     , testCase "a script that expects a redirect gets the redirect itself" $
         withServer $ \port -> do
@@ -127,10 +120,9 @@ spec = testGroup "fetchBody (hh200 -o)"
 
     , testCase "--verbose shows both heads on stderr, without the script's credentials" $
         withServer $ \port -> do
-            (got, _, _, err) <- withStderrCaptured $ do
-                script <- compiled port "GET http://127.0.0.1:PORT/redir\nAuthorization: Bearer s3cret\nHTTP 302\n"
-                body <- fetchBody defaultRunInputs { riVerbose = True } script
-                pure (body, (), ())
+            (got, err) <- withStderrCaptured $ do
+                script <- compiledAt port "GET http://127.0.0.1:PORT/redir\nAuthorization: Bearer s3cret\nHTTP 302\n"
+                fetchBody defaultRunInputs { riVerbose = True } script
             assertEqual "body" (Just "") got
             let shown = lines err
             forM_ ["> GET http://127.0.0.1:" ++ show port ++ "/redir", "> Authorization: [REDACTED]", "< 302 Found", "< Location: /script"] $ \l ->
@@ -146,7 +138,7 @@ spec = testGroup "fetchBody (hh200 -o)"
         withServer $ \port -> do
             got <- fetch port "GET http://127.0.0.1:PORT/script\n[Configs]\ntimeout: 60s\n"
             assertEqual "body" (Just scriptBody) got
-            script <- compiled port "GET http://127.0.0.1:PORT/script\n[Configs]\ntimeout: 60s\n"
+            script <- compiledAt port "GET http://127.0.0.1:PORT/script\n[Configs]\ntimeout: 60s\n"
             reqs <- mapM (buildRequest Nothing newEnv) (callItems script)
             assertEqual "response timeout" [HC.responseTimeoutNone] (map HC.responseTimeout reqs)
 
@@ -188,18 +180,6 @@ spec = testGroup "fetchBody (hh200 -o)"
         failsSaying "GET http://127.0.0.1:PORT/?q=[2]\n"
             [ "error: GET http://127.0.0.1:PORT/?q=[2]: invalid URL \"http://127.0.0.1:PORT/?q=[2]\": Invalid URL (nothing was sent; write special characters percent-encoded, such as %5B for [)" ]
 
-    , testCase "multipart names are sent as written, with a double quote escaped" $
-        withServer $ \port -> do
-            got <- fetch port "POST http://127.0.0.1:PORT/raw\n[MultipartFormData]\nuser[avatar]: x\na\"b.c: y\n"
-            let names = [ BS.takeWhile (/= 13) (BS.drop 5 (snd (BS.breakSubstring "name=" l)))
-                        | l <- maybe [] (BS.split 10 . BL.toStrict) got, "Content-Disposition" `BS.isPrefixOf` l ]
-            assertEqual "names" ["\"user[avatar]\"", "\"a%22b.c\""] names
-
-    , testCase "a multipart request keeps the script's method" $
-        withServer $ \port -> do
-            got <- fetch port "PUT http://127.0.0.1:PORT/raw\n[MultipartFormData]\na: x\n"
-            assertEqual "body" (Just "put") got
-
     , testCase "a missing multipart file is one line, without a backtrace" $
         failsSaying "POST http://127.0.0.1:PORT/\n[MultipartFormData]\nf: file,no-such.txt\n"
             [ "error: no-such.txt: withBinaryFile: does not exist (No such file or directory)" ]
@@ -208,7 +188,7 @@ spec = testGroup "fetchBody (hh200 -o)"
 -- | The script gives no body and prints exactly these lines to stderr.
 failsSaying :: String -> [String] -> Assertion
 failsSaying src expected = withServer $ \port -> do
-    (got, _, _, err) <- withStderrCaptured ((\b -> (b, (), ())) <$> fetch port src)
+    (got, err) <- withStderrCaptured (fetch port src)
     assertEqual "body" Nothing got
     assertEqual "stderr" (map (replaceStr "PORT" (show port)) expected) (lines err)
 
@@ -219,12 +199,7 @@ binBody :: BL.ByteString
 binBody = BL.pack [0 .. 255]
 
 fetch :: Int -> String -> IO (Maybe BL.ByteString)
-fetch port src = compiled port src >>= fetchBody defaultRunInputs
-
-compiled :: Int -> String -> IO Script
-compiled port src = do
-    parsed <- analyze (snippet (Text.pack (replaceStr "PORT" (show port) src)))
-    either (\e -> assertFailure ("fixture does not parse: " ++ Text.unpack e)) pure parsed
+fetch port src = compiledAt port src >>= fetchBody defaultRunInputs
 
 -- | A fresh database (so "no runs row" means this test's) and the fixture server.
 withServer :: (Int -> IO a) -> IO a
@@ -246,28 +221,16 @@ withServer act = withTestDb False $ testWithApplication (S.scottyApp app) act
                     write ("data: " <> intDec n <> "\n\n") >> flush
         S.get "/quiet" $ S.stream $ \write flush ->
             write "data: only\n\n" >> flush >> threadDelay 2000000
-        S.get "/headers" $ do
-            hs <- Wai.requestHeaders <$> S.request
-            S.raw (BL.fromStrict (BS.intercalate "," (sort (map (CI.foldedCase . fst) hs))))
-        S.put "/raw" $ S.raw "put"
-        S.post "/raw" $ S.body >>= S.raw
         S.get "/redir" $ S.redirect "/script"
         S.get "/missing" $ S.status status404 >> S.raw "echo not-found\n"
 
 -- | A server that answers every connection with @reply@ and closes it, for
 -- responses warp won't send: bodies cut short.
 withRawServer :: BS.ByteString -> (Int -> IO a) -> IO a
-withRawServer reply act = withTestDb False $
-    bracket open N.close $ \sock -> do
-        port <- fromIntegral <$> N.socketPort sock
-        bracket (forkIO (serve sock)) killThread (const (act port))
+withRawServer reply act = withTestDb False $ loopbackSocket $ \sock port -> do
+    N.listen sock 8
+    bracket (forkIO (serve sock)) killThread (const (act port))
   where
-    open = do
-        sock <- N.socket N.AF_INET N.Stream N.defaultProtocol
-        N.setSocketOption sock N.ReuseAddr 1
-        N.bind sock (N.SockAddrInet 0 (N.tupleToHostAddress (127, 0, 0, 1)))
-        N.listen sock 8
-        pure sock
     serve sock = forever $ do
         (conn, _) <- N.accept sock
         void $ forkIO $ do

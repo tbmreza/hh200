@@ -1,0 +1,245 @@
+===
+GET BASE/a
+-->
+GET /a
+
+===
+GET BASE/a
+{"a":1}
+-->
+GET /a
+content-type: application/json
+
+{"a":1}
+
+===
+GET BASE/a
+[Form]
+a: 1
+-->
+GET /a
+content-type: application/x-www-form-urlencoded
+
+a=1
+
+===
+GET BASE/a
+`hi`
+-->
+GET /a
+content-type: text/plain
+
+hi
+
+===
+POST BASE/a
+-->
+POST /a
+
+===
+POST BASE/a
+{"a":1}
+-->
+POST /a
+content-type: application/json
+
+{"a":1}
+
+===
+POST BASE/a
+[Form]
+a: 1
+-->
+POST /a
+content-type: application/x-www-form-urlencoded
+
+a=1
+
+===
+POST BASE/a
+`hi`
+-->
+POST /a
+content-type: text/plain
+
+hi
+
+===
+PUT BASE/a
+-->
+PUT /a
+
+===
+PUT BASE/a
+{"a":1}
+-->
+PUT /a
+content-type: application/json
+
+{"a":1}
+
+===
+PUT BASE/a
+[Form]
+a: 1
+-->
+PUT /a
+content-type: application/x-www-form-urlencoded
+
+a=1
+
+===
+PUT BASE/a
+`hi`
+-->
+PUT /a
+content-type: text/plain
+
+hi
+
+===
+DELETE BASE/a
+-->
+DELETE /a
+
+===
+DELETE BASE/a
+{"a":1}
+-->
+DELETE /a
+content-type: application/json
+
+{"a":1}
+
+===
+DELETE BASE/a
+[Form]
+a: 1
+-->
+DELETE /a
+content-type: application/x-www-form-urlencoded
+
+a=1
+
+===
+DELETE BASE/a
+`hi`
+-->
+DELETE /a
+content-type: text/plain
+
+hi
+
+===
+PATCH BASE/a
+-->
+PATCH /a
+
+===
+PATCH BASE/a
+{"a":1}
+-->
+PATCH /a
+content-type: application/json
+
+{"a":1}
+
+===
+PATCH BASE/a
+[Form]
+a: 1
+-->
+PATCH /a
+content-type: application/x-www-form-urlencoded
+
+a=1
+
+===
+PATCH BASE/a
+`hi`
+-->
+PATCH /a
+content-type: text/plain
+
+hi
+
+===
+OPTIONS BASE/a
+-->
+OPTIONS /a
+
+===
+OPTIONS BASE/a
+{"a":1}
+-->
+OPTIONS /a
+content-type: application/json
+
+{"a":1}
+
+===
+OPTIONS BASE/a
+[Form]
+a: 1
+-->
+OPTIONS /a
+content-type: application/x-www-form-urlencoded
+
+a=1
+
+===
+OPTIONS BASE/a
+`hi`
+-->
+OPTIONS /a
+content-type: text/plain
+
+hi
+
+===
+TRACE BASE/a
+-->
+TRACE /a
+
+===
+HEAD BASE/a
+-->
+HEAD /a
+
+===
+HEAD BASE/a
+{"a":1}
+-->
+HEAD /a
+content-type: application/json
+
+{"a":1}
+
+===
+HEAD BASE/a
+[Form]
+a: 1
+-->
+HEAD /a
+content-type: application/x-www-form-urlencoded
+
+a=1
+
+===
+HEAD BASE/a
+`hi`
+-->
+HEAD /a
+content-type: text/plain
+
+hi
+
+===
+post BASE/a
+-->
+POST /a
+
+===
+BASE/a
+-->
+GET /a

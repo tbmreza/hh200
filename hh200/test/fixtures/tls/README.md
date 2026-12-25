@@ -1,6 +1,6 @@
 # TLS test fixtures
 
-Used by the `tls` tests in `test/ExecutionRunSpec.hs`. Test-only: never trust
+Used by `test/TlsSpec.hs`. Test-only: never trust
 `ca.pem` outside the test suite. Its private key was deleted after signing, so
 it can't sign anything else.
 

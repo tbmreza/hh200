@@ -1,56 +1,35 @@
 {-# LANGUAGE OverloadedStrings #-}
 
-module DashboardSpec (spec, withTestDb, withScript, withDashboard, getLbs, postLbs, runReq) where
+-- | What the dashboard's pages and API answer: runs and requests read from the
+-- database, scripts started and refused, control words forwarded, and the
+-- built front end served from the binary.
+module DashboardSpec (spec) where
 
 import           Control.Concurrent (MVar, forkIO, newEmptyMVar, putMVar, takeMVar)
 import           Control.Exception (finally)
-import           Control.Monad (when)
-import           Data.Aeson (Value (..), decodeStrict, encode, object, (.=))
+import           Data.Aeson (Value (..), decodeStrict)
 import qualified Data.ByteString as BS
 import qualified Data.ByteString.Char8 as BSC
 import qualified Data.ByteString.Lazy as BL
 import qualified Data.ByteString.Lazy.Char8 as L8
 import qualified Data.CaseInsensitive as CI
-import qualified Database.SQLite.Simple as Sqlite
 import qualified Network.HTTP.Client as HC
 import           Network.HTTP.Types.Status (statusCode)
 import           Network.Socket
 import qualified Network.Socket.ByteString as NBS
-import           Network.Wai.Handler.Warp (testWithApplication)
 import           Data.List (isSuffixOf)
-import           System.Directory (getTemporaryDirectory, listDirectory, removeFile, withCurrentDirectory)
-import           System.Environment (setEnv, unsetEnv)
-import           System.IO (hClose, openTempFile)
+import           System.Directory (listDirectory, withCurrentDirectory)
 import           System.Timeout (timeout)
 import           Test.Tasty
 import           Test.Tasty.HUnit
-import           Web.Scotty (scottyApp)
 
-import           Hh200.Dashboard (controlSocketPath, dashboardRoutes)
-import           Hh200.Database (initDb)
+import           Hh200.Dashboard (controlSocketPath)
+import           Support.Dashboard (getLbs, postLbs, runReq, withDashboard)
+import           Support.Env (withEnvVar, withScript, withSocketPath, withTempDir, withTestDb, withoutEnvVar)
 
 --------------------------------------------------------------------------------
 -- Harness
 --------------------------------------------------------------------------------
-
--- | Run the dashboard WAI app on an ephemeral port and hand the caller a
--- manager + port. The server is torn down when the callback returns.
-withDashboard :: Bool -> (HC.Manager -> Int -> IO a) -> IO a
-withDashboard isDev act = do
-    mgr <- HC.newManager HC.defaultManagerSettings
-    testWithApplication (scottyApp (dashboardRoutes isDev)) (act mgr)
-        `finally` HC.closeManager mgr
-
-getLbs :: HC.Manager -> Int -> String -> IO (HC.Response BL.ByteString)
-getLbs mgr port path = do
-    req <- HC.parseRequest ("http://127.0.0.1:" ++ show port ++ path)
-    HC.httpLbs req mgr
-
-postLbs :: HC.Manager -> Int -> String -> BL.ByteString -> IO (HC.Response BL.ByteString)
-postLbs mgr port path body = do
-    req <- HC.parseRequest ("http://127.0.0.1:" ++ show port ++ path)
-    let req' = req { HC.method = "POST", HC.requestBody = HC.RequestBodyLBS body }
-    HC.httpLbs req' mgr
 
 assertStatus :: Int -> HC.Response a -> IO ()
 assertStatus expected resp =
@@ -63,72 +42,6 @@ assertBodyContains needle resp =
 
 headerValue :: String -> HC.Response a -> Maybe BS.ByteString
 headerValue name resp = lookup (CI.mk (BSC.pack name)) (HC.responseHeaders resp)
-
---------------------------------------------------------------------------------
--- Database fixtures
---------------------------------------------------------------------------------
-
--- | Point @HH200_SQLITE@ at a fresh temp file, create the schema the way the
--- binary does ('initDb'), optionally seed a run, run the action, then clean up.
-withTestDb :: Bool -> IO a -> IO a
-withTestDb seeded act = do
-    tmp <- getTemporaryDirectory
-    (fp, h) <- openTempFile tmp "hh200-db"
-    hClose h
-    setEnv "HH200_SQLITE" fp
-    conn <- initDb
-    when seeded $ do
-        Sqlite.execute conn
-            "INSERT INTO runs (name, script_path, started_at, ended_at, status, concurrency, rate_limit, control_socket) \
-            \VALUES (?, ?, ?, ?, ?, ?, ?, ?)"
-            ( "my run" :: String
-            , "/tmp/x.hhs" :: String
-            , 1234567890 :: Int
-            , Nothing :: Maybe Int
-            , "running" :: String
-            , 5 :: Int
-            , 10.5 :: Double
-            , "/tmp/cs" :: String
-            )
-        Sqlite.execute conn
-            "INSERT INTO requests (run_id, seq, sent_at, duration_ms, method, url, status_code, error, bytes_in, bytes_out, worker_id) \
-            \VALUES (1, 0, 1234567890, 12.5, 'GET', 'http://example.com/x', 200, NULL, 100, 50, 0)"
-            ()
-        Sqlite.execute conn
-            "INSERT INTO request_headers (request_id, direction, name, value) \
-            \VALUES (1, 'response', 'Content-Type', 'text/plain')"
-            ()
-        Sqlite.execute conn
-            "INSERT INTO request_bodies (request_id, direction, content, truncated) \
-            \VALUES (1, 'response', X'68656C6C6F', 0)"
-            ()
-    Sqlite.close conn
-    act `finally` do
-        unsetEnv "HH200_SQLITE"
-        removeFile fp
-
--- | Write a temp @.hhs@ file and point @HH200_SCRIPT_ROOT@ at its directory.
--- The full path is handed to the action; the env var is restored afterwards.
-withScript :: String -> (FilePath -> IO a) -> IO a
-withScript content act = do
-    tmp <- getTemporaryDirectory
-    (fp, h) <- openTempFile tmp "hh200-script.hhs"
-    hClose h
-    writeFile fp content
-    setEnv "HH200_SCRIPT_ROOT" tmp
-    act fp `finally` do
-        unsetEnv "HH200_SCRIPT_ROOT"
-        removeFile fp
-
--- | A @POST \/api\/run{,\/plan}@ request body.
-runReq :: FilePath -> Int -> Int -> BL.ByteString
-runReq script nvu duration =
-    encode $ object
-        [ "name" .= ("my run" :: String)
-        , "script" .= script
-        , "nvu" .= nvu
-        , "duration" .= duration
-        ]
 
 --------------------------------------------------------------------------------
 -- Tests
@@ -261,20 +174,14 @@ testRunStartRejected = testCase "POST /api/run rejects an escaping script path" 
                 assertStatus 422 resp
 
 testSigForwards :: TestTree
-testSigForwards = testCase "POST /api/sig forwards the body to the control socket" $ do
-    tmp <- getTemporaryDirectory
-    (fp, h) <- openTempFile tmp "hh200-uds"
-    hClose h
-    removeFile fp
-    setEnv "HH200_CONTROL_SOCKET" fp
-    (withUdsListener fp $ \received ->
+testSigForwards = testCase "POST /api/sig forwards the body to the control socket" $
+    withSocketPath $ \fp -> withUdsListener fp $ \received ->
         withDashboard False $ \mgr port -> do
             resp <- postLbs mgr port "/api/sig" (BL.fromStrict "pause")
             assertStatus 200 resp
             assertBodyContains "\"ok\"" resp
             msg <- takeMVar received
-            assertEqual "forwarded bytes" "pause" msg)
-        `finally` unsetEnv "HH200_CONTROL_SOCKET"
+            assertEqual "forwarded bytes" "pause" msg
 
 -- | Bind a Unix socket, accept one connection, read until EOF, and store the
 -- received bytes in the returned MVar.
@@ -356,21 +263,18 @@ testStaticDev = testCase "dev does not serve the SPA file" $ do
 
 testControlSocketDefault :: TestTree
 testControlSocketDefault = testCase "control socket defaults to /tmp/uds_socket" $ do
-    unsetEnv "HH200_CONTROL_SOCKET"
-    p <- controlSocketPath
+    p <- withoutEnvVar "HH200_CONTROL_SOCKET" controlSocketPath
     assertEqual "default path" "/tmp/uds_socket" p
 
 testControlSocketEnv :: TestTree
 testControlSocketEnv = testCase "HH200_CONTROL_SOCKET overrides the control socket path" $ do
-    setEnv "HH200_CONTROL_SOCKET" "/tmp/hh200-spec-socket"
-    p <- controlSocketPath `finally` unsetEnv "HH200_CONTROL_SOCKET"
+    p <- withEnvVar "HH200_CONTROL_SOCKET" "/tmp/hh200-spec-socket" controlSocketPath
     assertEqual "overridden path" "/tmp/hh200-spec-socket" p
 
 -- | The socket a started run records must be the one @/api/sig@ writes to,
 -- otherwise pause/resume/stop from the dashboard reach nobody.
 testRunRecordsControlSocket :: TestTree
-testRunRecordsControlSocket = testCase "a started run records the dashboard's control socket" $ do
-    unsetEnv "HH200_CONTROL_SOCKET"
+testRunRecordsControlSocket = testCase "a started run records the dashboard's control socket" $ withoutEnvVar "HH200_CONTROL_SOCKET" $ do
     expected <- controlSocketPath
     withScript "GET http://localhost:1/x\nHTTP 200\n" $ \fp ->
         withTestDb False $ do
@@ -418,12 +322,11 @@ collectFrames br n = go BS.empty []
 -- working directory, with a content type browsers accept for module scripts.
 testStaticOutsideProject :: TestTree
 testStaticOutsideProject = testCase "prod serves the embedded SPA outside hh200/" $ do
-    tmp <- getTemporaryDirectory
     js <- filter (".js" `isSuffixOf`) <$> listDirectory "min/_app/immutable/entry"
     jsName <- case js of
         (f:_) -> pure f
         []    -> assertFailure "no JS entry in min/_app/immutable/entry" >> pure ""
-    withCurrentDirectory tmp $ withDashboard False $ \mgr port -> do
+    withTempDir $ \tmp -> withCurrentDirectory tmp $ withDashboard False $ \mgr port -> do
         rRoot <- getLbs mgr port "/some/client/route"
         assertStatus 200 rRoot
         assertBodyContains "<!doctype html>" rRoot

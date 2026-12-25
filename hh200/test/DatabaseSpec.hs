@@ -12,15 +12,13 @@ import           Data.Int (Int64)
 import           Data.List (isPrefixOf, sort)
 import qualified Data.Text as T
 import qualified Database.SQLite.Simple as Sqlite
-import           System.Directory (createDirectory, doesFileExist, getTemporaryDirectory, listDirectory, removeDirectoryRecursive)
-import           System.Environment (setEnv, unsetEnv)
+import           System.Directory (doesFileExist, listDirectory)
 import           System.FilePath ((</>))
-import           System.IO (hClose, openTempFile)
-import           System.Directory (removeFile)
 import           Test.Tasty
 import           Test.Tasty.HUnit
 
 import           Hh200.Database
+import           Support.Env (withEnvVar, withTempDir)
 
 spec :: TestTree
 spec = testGroup "Database schema"
@@ -38,18 +36,12 @@ spec = testGroup "Database schema"
             Sqlite.close conn
             assertEqual "first run id" 1 rid
 
-    , testCase "a missing parent directory of HH200_SQLITE is created" $ do
-        tmp <- getTemporaryDirectory
-        (marker, h) <- openTempFile tmp "hh200-dbdir"
-        hClose h
-        removeFile marker
-        let dir = marker </> "nested"
-        setEnv "HH200_SQLITE" (dir </> "hh200.sqlite")
-        (do conn <- initDb
+    , testCase "a missing parent directory of HH200_SQLITE is created" $
+        withTempDir $ \dir -> withEnvVar "HH200_SQLITE" (dir </> "nested" </> "hh200.sqlite") $ do
+            conn <- initDb
             v <- userVersion conn
             Sqlite.close conn
-            assertEqual "schema version" schemaVersion v)
-          `finally` (unsetEnv "HH200_SQLITE" >> removeDirectoryRecursive marker)
+            assertEqual "schema version" schemaVersion v
 
     , testCase "opening the database twice is harmless" $
         withFreshPath $ \_ -> do
@@ -180,15 +172,8 @@ tableNames c = map (T.unpack . Sqlite.fromOnly) <$>
 
 -- | Point @HH200_SQLITE@ at a path that doesn't exist yet.
 withFreshPath :: (FilePath -> IO a) -> IO a
-withFreshPath act = do
-    tmp <- getTemporaryDirectory
-    (marker, h) <- openTempFile tmp "hh200-fresh"
-    hClose h
-    removeFile marker
-    createDirectory marker
-    let fp = marker </> "hh200.sqlite"
-    setEnv "HH200_SQLITE" fp
-    act fp `finally` (unsetEnv "HH200_SQLITE" >> removeDirectoryRecursive marker)
+withFreshPath act = withTempDir $ \dir ->
+    let fp = dir </> "hh200.sqlite" in withEnvVar "HH200_SQLITE" fp (act fp)
 
 withMemDb :: (Sqlite.Connection -> IO a) -> IO a
 withMemDb act = do

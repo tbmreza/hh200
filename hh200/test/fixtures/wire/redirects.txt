@@ -1,0 +1,210 @@
+===
+POST BASE/redir/301
+X-A: 1
+{"a":1}
+-->
+POST /redir/301
+content-type: application/json
+x-a: 1
+
+{"a":1}
+-->
+POST /final
+content-type: application/json
+x-a: 1
+
+{"a":1}
+
+===
+POST BASE/redir/302
+X-A: 1
+{"a":1}
+-->
+POST /redir/302
+content-type: application/json
+x-a: 1
+
+{"a":1}
+-->
+GET /final
+x-a: 1
+
+===
+POST BASE/redir/303
+X-A: 1
+{"a":1}
+-->
+POST /redir/303
+content-type: application/json
+x-a: 1
+
+{"a":1}
+-->
+GET /final
+x-a: 1
+
+===
+POST BASE/redir/307
+X-A: 1
+{"a":1}
+-->
+POST /redir/307
+content-type: application/json
+x-a: 1
+
+{"a":1}
+-->
+POST /final
+content-type: application/json
+x-a: 1
+
+{"a":1}
+
+===
+POST BASE/redir/308
+X-A: 1
+{"a":1}
+-->
+POST /redir/308
+content-type: application/json
+x-a: 1
+
+{"a":1}
+-->
+POST /final
+content-type: application/json
+x-a: 1
+
+{"a":1}
+
+===
+PUT BASE/redir/302
+{"a":1}
+-->
+PUT /redir/302
+content-type: application/json
+
+{"a":1}
+-->
+PUT /final
+content-type: application/json
+
+{"a":1}
+
+===
+PATCH BASE/redir/302
+{"a":1}
+-->
+PATCH /redir/302
+content-type: application/json
+
+{"a":1}
+-->
+PATCH /final
+content-type: application/json
+
+{"a":1}
+
+===
+DELETE BASE/redir/302
+{"a":1}
+-->
+DELETE /redir/302
+content-type: application/json
+
+{"a":1}
+-->
+DELETE /final
+content-type: application/json
+
+{"a":1}
+
+===
+PUT BASE/redir/301
+{"a":1}
+-->
+PUT /redir/301
+content-type: application/json
+
+{"a":1}
+-->
+PUT /final
+content-type: application/json
+
+{"a":1}
+
+===
+PUT BASE/redir/303
+{"a":1}
+-->
+PUT /redir/303
+content-type: application/json
+
+{"a":1}
+-->
+GET /final
+
+===
+PUT BASE/redir/307
+{"a":1}
+-->
+PUT /redir/307
+content-type: application/json
+
+{"a":1}
+-->
+PUT /final
+content-type: application/json
+
+{"a":1}
+
+===
+PATCH BASE/redir/308
+{"a":1}
+-->
+PATCH /redir/308
+content-type: application/json
+
+{"a":1}
+-->
+PATCH /final
+content-type: application/json
+
+{"a":1}
+
+===
+HEAD BASE/redir/302
+-->
+HEAD /redir/302
+-->
+HEAD /final
+
+===
+GET BASE/redir/302
+Authorization: Bearer s
+X-Api-Key: s
+X-T: t
+-->
+GET /redir/302
+authorization: Bearer s
+x-api-key: s
+x-t: t
+-->
+GET /final
+authorization: Bearer s
+x-api-key: s
+x-t: t
+
+===
+GET BASE/redir-to-localhost/302
+Authorization: Bearer s
+X-Api-Key: s
+X-T: t
+-->
+GET /redir-to-localhost/302
+authorization: Bearer s
+x-api-key: s
+x-t: t
+-->
+GET /final
+x-t: t

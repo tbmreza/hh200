@@ -4,22 +4,21 @@
 -- before anything is sent.
 module DiagnoseSpec (spec) where
 
-import           Control.Exception (bracket, try)
+import           Control.Exception (try)
 import           Control.Monad (forM_)
 import           Data.List (isInfixOf)
 import           Data.Text (Text)
 import qualified Data.Text as Text
-import qualified Data.Text.IO as TIO
 import qualified Network.Socket as N
-import           System.Directory (getTemporaryDirectory, removeFile)
 import           System.Exit (ExitCode (..))
-import           System.IO (hClose, openTempFile)
 import           System.Timeout (timeout)
 import           Test.Tasty
 import           Test.Tasty.HUnit
 
 import           Hh200.Cli (Args (..), go, mkArgs)
 import           Hh200.Scanner (parseWithDiagnostics, renderDiagnostic)
+import           Support.Env (withTempFile)
+import           Support.Script (loopbackSocket)
 
 spec :: TestTree
 spec = testGroup "Compiler errors"
@@ -50,7 +49,7 @@ spec = testGroup "Compiler errors"
             forM_ bad $ \src -> do
                 r <- try (go mkArgs { call = True, source = Just src })
                 assertEqual src (Left (ExitFailure 2)) r
-                withScript src $ \path -> do
+                withTempFile "bad.hhs" src $ \path -> do
                     r' <- try (go mkArgs { source = Just path })
                     assertEqual src (Left (ExitFailure 2)) r'
             contacted <- timeout 100000 accepted
@@ -204,18 +203,8 @@ shown src = parseWithDiagnostics src >>= either
     (pure . Text.intercalate "\n" . map (renderDiagnostic "<call>" src))
     (const (assertFailure ("compiled: " ++ show src)))
 
-withScript :: String -> (FilePath -> IO a) -> IO a
-withScript src k = do
-    tmp <- getTemporaryDirectory
-    bracket (openTempFile tmp "bad.hhs") (removeFile . fst) $ \(path, h) -> do
-        TIO.hPutStr h (Text.pack src)
-        hClose h
-        k path
-
 -- | A listening port, and an action that waits for a connection to it.
-withListener :: (N.PortNumber -> IO () -> IO a) -> IO a
-withListener k = bracket (N.socket N.AF_INET N.Stream N.defaultProtocol) N.close $ \sock -> do
-    N.bind sock (N.SockAddrInet 0 (N.tupleToHostAddress (127, 0, 0, 1)))
+withListener :: (Int -> IO () -> IO a) -> IO a
+withListener k = loopbackSocket $ \sock port -> do
     N.listen sock 5
-    port <- N.socketPort sock
     k port (N.accept sock >>= N.close . fst)

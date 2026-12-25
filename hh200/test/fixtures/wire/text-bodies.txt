@@ -1,0 +1,179 @@
+===
+POST BASE/a
+Content-Type: application/vnd.api+json
+`<a/>`
+-->
+POST /a
+content-type: application/vnd.api+json
+
+<a/>
+
+===
+POST BASE/a
+Content-Type: application/json; charset=utf-8
+`<a/>`
+-->
+POST /a
+content-type: application/json; charset=utf-8
+
+<a/>
+
+===
+POST BASE/a
+Content-Type: text/xml
+`<a/>`
+-->
+POST /a
+content-type: text/xml
+
+<a/>
+
+===
+POST BASE/a
+`a=1&b=2`
+-->
+POST /a
+content-type: text/plain
+
+a=1&b=2
+
+===
+POST BASE/a
+`[1, 2]`
+-->
+POST /a
+content-type: application/json
+
+[1, 2]
+
+===
+POST BASE/a
+`"s"`
+-->
+POST /a
+content-type: text/plain
+
+"s"
+
+===
+POST BASE/a
+`é`
+-->
+POST /a
+content-type: text/plain
+
+é
+
+=== N=a b
+POST BASE/a
+`{{N}}`
+-->
+POST /a
+content-type: text/plain
+
+a b
+
+=== N="
+POST BASE/a
+`x{{N}}y`
+-->
+POST /a
+content-type: text/plain
+
+x"y
+
+===
+POST BASE/a
+`\{{N}}`
+-->
+POST /a
+content-type: text/plain
+
+{{N}}
+
+===
+POST BASE/a
+`a\b`
+-->
+POST /a
+content-type: text/plain
+
+a\b
+
+===
+POST BASE/a
+`5`
+-->
+POST /a
+content-type: text/plain
+
+5
+
+===
+POST BASE/a
+`true`
+-->
+POST /a
+content-type: text/plain
+
+true
+
+===
+POST BASE/a
+``
+-->
+POST /a
+
+=== B={"a": 1}
+POST BASE/a
+{{B}}
+-->
+POST /a
+content-type: application/json
+
+{"a": 1}
+
+=== B=hello
+POST BASE/a
+{{B}}
+-->
+POST /a
+content-type: text/plain
+
+hello
+
+=== X=v
+POST BASE/a
+`Hi \{{name}}, {{X}}`
+-->
+POST /a
+content-type: text/plain
+
+Hi {{name}}, v
+
+=== X=v
+POST BASE/a
+`C:\\{{X}}`
+-->
+POST /a
+content-type: text/plain
+
+C:\v
+
+=== X=v
+POST BASE/a
+`a\b {{X}} \`
+-->
+POST /a
+content-type: text/plain
+
+a\b v \
+
+===
+POST BASE/a
+`\{{unclosed`
+-->
+POST /a
+content-type: text/plain
+
+{{unclosed

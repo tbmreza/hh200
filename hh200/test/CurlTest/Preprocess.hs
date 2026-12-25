@@ -19,7 +19,7 @@ import           Data.List (isInfixOf)
 import qualified Data.ByteString.Char8 as C8
 
 import           CurlTest.Types
-import           CurlTest.Util (breakOnString, replace, replaceAll)
+import           CurlTest.Util (breakOnString, replaceAll)
 
 -- | Replace the documented macros. Unrecognised macros are left untouched.
 substitute :: Context -> String -> String

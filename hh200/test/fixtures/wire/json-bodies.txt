@@ -1,0 +1,255 @@
+===
+POST BASE/a
+Content-Type: application/vnd.api+json
+{"a":1}
+-->
+POST /a
+content-type: application/vnd.api+json
+
+{"a":1}
+
+===
+POST BASE/a
+Content-Type: application/json; charset=utf-8
+{"a":1}
+-->
+POST /a
+content-type: application/json; charset=utf-8
+
+{"a":1}
+
+===
+POST BASE/a
+Content-Type: text/xml
+{"a":1}
+-->
+POST /a
+content-type: text/xml
+
+{"a":1}
+
+===
+POST BASE/a
+{}
+-->
+POST /a
+content-type: application/json
+
+{}
+
+===
+POST BASE/a
+{ "a" : 1.0,
+  "b": [1, 2],
+
+  "c": "é\u00e9 \"q\" } {"
+}
+-->
+POST /a
+content-type: application/json
+
+{ "a" : 1.0,
+  "b": [1, 2],
+
+  "c": "é\u00e9 \"q\" } {"
+}
+
+===
+POST BASE/a
+{"n": 12345678901234567890, "f": 1.10}
+-->
+POST /a
+content-type: application/json
+
+{"n": 12345678901234567890, "f": 1.10}
+
+===
+POST BASE/a
+{"a": "# not a comment"}
+-->
+POST /a
+content-type: application/json
+
+{"a": "# not a comment"}
+
+===
+POST BASE/a
+{"a": "http://x"}
+-->
+POST /a
+content-type: application/json
+
+{"a": "http://x"}
+
+===
+POST BASE/a
+{"a": "x\\"}
+-->
+POST /a
+content-type: application/json
+
+{"a": "x\\"}
+
+===
+POST BASE/a
+{"b":1,"a":2,"b":3}
+-->
+POST /a
+content-type: application/json
+
+{"b":1,"a":2,"b":3}
+
+=== N=7
+POST BASE/a
+{"a": "{{N}}", "b": {{N}}}
+-->
+POST /a
+content-type: application/json
+
+{"a": "7", "b": "7"}
+
+===
+POST BASE/a
+{"a": "\{{N}}"}
+-->
+POST /a
+content-type: application/json
+
+{"a": "{{N}}"}
+
+===
+POST BASE/a
+{"a": "}}{"}
+-->
+POST /a
+content-type: application/json
+
+{"a": "}}{"}
+
+===
+POST BASE/a
+{"a": {"b": {"c": {}}}}
+-->
+POST /a
+content-type: application/json
+
+{"a": {"b": {"c": {}}}}
+
+===
+POST BASE/a
+X-A: 1
+
+
+{"a":1}
+-->
+POST /a
+content-type: application/json
+x-a: 1
+
+{"a":1}
+
+===
+POST BASE/a
+{
+  "a" :  1 ,"b": "{ not mustache }"
+}
+-->
+POST /a
+content-type: application/json
+
+{
+  "a" :  1 ,"b": "{ not mustache }"
+}
+
+=== N="
+POST BASE/a
+{"e": "say \"hi\" {{N}}"}
+-->
+POST /a
+content-type: application/json
+
+{"e": "say \"hi\" \""}
+
+===
+POST BASE/a
+{"a": "{{N"}
+-->
+POST /a
+content-type: application/json
+
+{"a": "{{N"}
+
+=== X=v
+POST BASE/a
+{"t": "Hi \{{name}}, {{X}}"}
+-->
+POST /a
+content-type: application/json
+
+{"t": "Hi {{name}}, v"}
+
+=== X=v
+POST BASE/a
+{"p": "C:\\{{X}}"}
+-->
+POST /a
+content-type: application/json
+
+{"p": "C:\\v"}
+
+===
+POST BASE/a
+{"n": {{1 + 2}}}
+-->
+POST /a
+content-type: application/json
+
+{"n": 3}
+
+=== NAME=world
+POST BASE/a
+[Vars]
+G: hello {{NAME}}
+{"g": "{{G}}"}
+-->
+POST /a
+content-type: application/json
+
+{"g": "hello world"}
+
+===
+POST BASE/a
+[Vars]
+IMG: base64-file,DIR/bin.dat
+{"img": "{{IMG}}"}
+-->
+POST /a
+content-type: application/json
+
+{"img": "AAH//lBORw=="}
+
+===
+POST BASE/a
+[Vars]
+NOTE: file,DIR/note.txt
+{"note": "{{NOTE}}"}
+-->
+POST /a
+content-type: application/json
+
+{"note": "line1\nline2 {{N}} \"q\" \\ é\n"}
+
+===
+POST BASE/1
+[Vars]
+X: hello
+
+POST BASE/a
+{"x": "{{X}}"}
+-->
+POST /1
+-->
+POST /a
+content-type: application/json
+
+{"x": "hello"}

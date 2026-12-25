@@ -36,7 +36,7 @@ asks for it.
 - **curl front-end gaps:** `--data* @FILE` is refused (map it onto a `file,` value), `-F` should map
   onto `[MultipartFormData]`. Keep the rule that nothing outside the subset reaches a shell.
 - **A database-level redaction test:** `redactHeader` (`Execution.hs`) is unit-tested in
-  `ExecutionSpec`, but no test reads a captured run back from SQLite to show `Authorization` stored
+  `ReportSpec`, but no test reads a captured run back from SQLite to show `Authorization` stored
   as `[REDACTED]`. `ForegroundRunSpec` already reads runs back and is a good place for it.
 - **Memory:** `rqBody` (`Types.hs`) is a `String`, so a multi-megabyte attachment costs tens of MB
   per in-flight request. Switching bodies to `Text` is a separate refactor.

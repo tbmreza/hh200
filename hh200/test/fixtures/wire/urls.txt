@@ -1,0 +1,150 @@
+===
+GET BASE/
+-->
+GET /
+
+===
+GET BASE/a/
+-->
+GET /a/
+
+===
+GET BASE/a//b
+-->
+GET /a//b
+
+===
+GET BASE/a%20b
+-->
+GET /a%20b
+
+===
+GET BASE/a%2Fb
+-->
+GET /a%2Fb
+
+===
+GET BASE/a?x=1&x=2
+-->
+GET /a?x=1&x=2
+
+===
+GET BASE/a?x
+-->
+GET /a?x
+
+===
+GET BASE/a?x=
+-->
+GET /a?x=
+
+===
+GET BASE/a?
+-->
+GET /a?
+
+===
+GET BASE/a?x=a+b
+-->
+GET /a?x=a+b
+
+===
+GET BASE/a?x=%2B
+-->
+GET /a?x=%2B
+
+===
+GET BASE/a;p=1?q=2
+-->
+GET /a;p=1?q=2
+
+===
+GET BASE/a?u=http://h/x?y=1
+-->
+GET /a?u=http://h/x?y=1
+
+===
+GET BASE/~u/(x)/!*'
+-->
+GET /~u/(x)/!*'
+
+===
+GET BASE/a?a=1&&b=2
+-->
+GET /a?a=1&&b=2
+
+===
+GET BASE/%C3%A9
+-->
+GET /%C3%A9
+
+===
+GET BASE/a/../b
+-->
+GET /a/../b
+
+===
+GET BASE/a/./b
+-->
+GET /a/./b
+
+===
+GET BASE/a?x=a%26b
+-->
+GET /a?x=a%26b
+
+===
+GET BASE/a?q=$x,@:
+-->
+GET /a?q=$x,@:
+
+===
+GET BASE
+-->
+GET /
+
+===
+GET BASE/a#frag
+-->
+GET /a
+
+===
+GET BASE/é?q=é
+-->
+GET /%C3%A9?q=%C3%A9
+
+=== N=7
+GET BASE/a/{{N}}?q={{N}}
+-->
+GET /a/7?q=7
+
+=== B=BASE
+GET {{B}}/a
+-->
+GET /a
+
+===
+GET BASE/{{N}}
+[Vars]
+N: x
+-->
+GET /x
+
+=== N=e
+GET BASE/{{N}}
+-->
+GET /e
+
+===
+GET BASE/a
+Authorization: Basic bWU6cHc=
+-->
+GET /a
+authorization: Basic bWU6cHc=
+
+===
+GET {{B}}/a
+[Vars]
+B: BASE
+-->
+GET /a

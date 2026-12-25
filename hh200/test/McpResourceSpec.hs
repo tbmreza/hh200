@@ -1,6 +1,6 @@
 {-# LANGUAGE OverloadedStrings #-}
 
--- Tests for the static MCP grammar resource (`hh200://docs/hhs-grammar`).
+-- | The grammar document agents read over MCP (@hh200:\/\/docs\/hhs-grammar@).
 --
 -- Two concerns are covered:
 --   1. Drift: every ```hhs fenced example in the embedded resource must still
@@ -8,7 +8,7 @@
 --      diverge from the grammar.
 --   2. Smoke: `resources/read` advertises the resource as `text/markdown` with
 --      the embedded text under the expected URI.
-module McpResourceSpec where
+module McpResourceSpec (spec) where
 
 import Test.Tasty
 import Test.Tasty.HUnit
@@ -19,12 +19,11 @@ import Data.Aeson.Key (fromText)
 import qualified Data.Aeson.KeyMap as KM
 import qualified Data.ByteString.Char8 as C8
 import qualified Data.ByteString.Lazy as BL
-import qualified Data.ByteString.Lazy.Char8 as L8
 import Data.Text (Text)
 import qualified Data.Text as T
 
 import Hh200.McpServer (grammarResourceContents, grammarResourceText, grammarResourceUri, readResource)
-import Hh200.Types (Snippet (..), snippet)
+import Hh200.Types (snippet)
 import qualified Hh200.Scanner as Scanner
 
 spec :: TestTree

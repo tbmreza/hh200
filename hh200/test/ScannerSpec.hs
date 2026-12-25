@@ -1,7 +1,9 @@
 {-# LANGUAGE OverloadedStrings #-}
 {-# LANGUAGE ScopedTypeVariables #-}
 
-module ScannerSpec where
+-- | What a script means: how its lines are read into requests, sections, names
+-- and bodies, and which scripts are refused. "DiagnoseSpec" has the messages.
+module ScannerSpec (spec) where
 
 import Test.Tasty
 import Test.Tasty.HUnit
@@ -26,6 +28,7 @@ spec = testGroup "Scanner and Parser"
   , testScanner_lrInvalid
   , testScanner_lrResponseOrder
   , testScanner_lrRequestConfigs
+  , testScanner_durations
   , testScanner_namesInHttp
   , testScanner_entryNames
   , testScanner_vars
@@ -158,6 +161,11 @@ testScanner_entryNames = testCase "[Form], [Query] and [MultipartFormData] take 
     assertEqual "forms" [names ++ ["options"], ["a.b"], [], [], []] (map (dict . Hh.sqForm . Hh.rqSquares) rqs)
     assertEqual "queries" [names, [], [], [], ["a.b"]] (map (dict . Hh.sqQuery . Hh.rqSquares) rqs)
     assertEqual "body" "{ \"c.d\": 1 }" (Hh.rqBody (last rqs))
+
+testScanner_durations :: TestTree
+testScanner_durations = testCase "a duration is a whole number of ms, s or m, up to a day" $ do
+    map Hh.parseDuration ["500ms", "60s", "2m", "1440m"] @?= map Just [500000, 60000000, 120000000, 86400000000]
+    map Hh.parseDuration ["", "60", "s", "0s", "-1s", "1.5s", "1 s", "1441m", "1h"] @?= replicate 9 Nothing
 
 testScanner_lrRequestConfigs :: TestTree
 testScanner_lrRequestConfigs = testCase "lexer and parser for request configs" $ do

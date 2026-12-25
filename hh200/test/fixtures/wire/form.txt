@@ -1,0 +1,129 @@
+===
+POST BASE/a
+Content-Type: application/x-www-form-urlencoded; charset=UTF-8
+[Form]
+a: 1
+-->
+POST /a
+content-type: application/x-www-form-urlencoded; charset=UTF-8
+
+a=1
+
+===
+POST BASE/a
+[Form]
+a: 1
+b: x y
+-->
+POST /a
+content-type: application/x-www-form-urlencoded
+
+a=1&b=x%20y
+
+===
+POST BASE/a
+[Form]
+a: é&=+#%
+-->
+POST /a
+content-type: application/x-www-form-urlencoded
+
+a=%C3%A9%26%3D%2B%23%25
+
+===
+POST BASE/a
+[Form]
+a:
+-->
+POST /a
+content-type: application/x-www-form-urlencoded
+
+a=
+
+===
+POST BASE/a
+[Form]
+a: "q"
+-->
+POST /a
+content-type: application/x-www-form-urlencoded
+
+a=%22q%22
+
+===
+POST BASE/a
+[Form]
+a: 007
+b: true
+c: null
+d: 12345678901234567890
+e: 1.0
+-->
+POST /a
+content-type: application/x-www-form-urlencoded
+
+a=007&b=true&c=null&d=12345678901234567890&e=1.0
+
+=== N=0010
+POST BASE/a
+[Form]
+a: {{N}}
+-->
+POST /a
+content-type: application/x-www-form-urlencoded
+
+a=0010
+
+===
+POST BASE/a
+[Form]
+a: `x`
+-->
+POST /a
+content-type: application/x-www-form-urlencoded
+
+a=%60x%60
+
+===
+POST BASE/a
+[Form]
+a: x\ny
+-->
+POST /a
+content-type: application/x-www-form-urlencoded
+
+a=x%5Cny
+
+===
+POST BASE/a
+[FormParams]
+a: 1
+-->
+POST /a
+content-type: application/x-www-form-urlencoded
+
+a=1
+
+===
+POST BASE/a
+[Query]
+q: 1
+[Form]
+a: 1
+-->
+POST /a?q=1
+content-type: application/x-www-form-urlencoded
+
+a=1
+
+===
+POST BASE/a
+[Form]
+b: 1
+a: 2
+b: 3
+-->
+POST /a
+content-type: application/x-www-form-urlencoded
+
+b=1&a=2&b=3

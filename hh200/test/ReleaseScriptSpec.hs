@@ -6,7 +6,6 @@
 -- script packages a fake binary without a real build.
 module ReleaseScriptSpec (spec) where
 
-import           Control.Exception (bracket)
 import qualified Data.ByteString as BS
 import           Data.List (isInfixOf, isPrefixOf, isSuffixOf)
 import           System.Directory
@@ -16,6 +15,8 @@ import           System.FilePath ((</>))
 import           System.Process
 import           Test.Tasty
 import           Test.Tasty.HUnit
+
+import           Support.Env (withTempDir)
 
 spec :: TestTree
 spec = testGroup "package-release.sh"
@@ -40,8 +41,7 @@ data Ws = Ws { wsRoot :: FilePath, wsWork :: FilePath, wsEnv :: [(String, String
 withWorkspace :: (Ws -> IO a) -> IO a
 withWorkspace act = do
     script <- makeAbsolute "package-release.sh"
-    tmp <- getTemporaryDirectory
-    bracket (mkFresh (tmp </> "hh200-release-spec")) removeDirectoryRecursive $ \root -> do
+    withTempDir $ \root -> do
         let work = root </> "work"
             install = root </> "install"
             fakebin = root </> "fakebin"
@@ -56,12 +56,6 @@ withWorkspace act = do
             env = ("PATH", path) : filter (\(k, _) -> k /= "PATH" && k /= "HH200_VERSION") env0
         act (Ws root work env script)
   where
-    mkFresh base = go (0 :: Int)
-      where
-        go n = do
-            let d = base ++ "-" ++ show n
-            exists <- doesPathExist d
-            if exists then go (n + 1) else createDirectoryIfMissing True d >> pure d
     makeExecutable f = getPermissions f >>= setPermissions f . setOwnerExecutable True
 
 runScript :: Ws -> [(String, String)] -> [String] -> IO (ExitCode, String, String)

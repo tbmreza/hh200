@@ -1,4 +1,5 @@
-module LspSpec where
+-- | What the language server answers: definitions, references and formatting.
+module LspSpec (spec) where
 
 import Test.Tasty
 import Test.Tasty.HUnit

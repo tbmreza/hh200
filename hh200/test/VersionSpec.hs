@@ -1,5 +1,5 @@
--- Tests for `hh200 --version`: the package version plus the build commit.
-module VersionSpec where
+-- | What @hh200 --version@ prints: the package version and the build's commit.
+module VersionSpec (spec) where
 
 import Test.Tasty
 import Test.Tasty.HUnit

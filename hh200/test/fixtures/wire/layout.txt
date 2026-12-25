@@ -1,0 +1,28 @@
+===
+# c
+GET BASE/a # c
+# X-N: 1
+X-A: 1
+-->
+GET /a
+x-a: 1
+
+===
+GET BASE/1
+
+GET BASE/2
+
+DELETE BASE/3
+-->
+GET /1
+-->
+GET /2
+-->
+DELETE /3
+
+===
+GET BASE/a
+HTTP 200
+X-Tok: t1
+-->
+GET /a

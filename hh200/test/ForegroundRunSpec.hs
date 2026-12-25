@@ -3,31 +3,23 @@
 -- | A CLI run ('runForeground', what @hh200 script.hhs@ does) is recorded like
 -- a dashboard run: its @runs@ row gets a final status and @ended_at@, and its
 -- requests are captured. Read back from SQLite.
-module ForegroundRunSpec (spec, withStderrCaptured) where
+module ForegroundRunSpec (spec) where
 
 import           Control.Concurrent (forkIO, threadDelay)
-import           Control.Exception (bracket, finally)
 import           Control.Monad (forM_, void)
-import qualified Data.ByteString.Lazy.Char8 as L8
 import           Data.List (isPrefixOf, isSuffixOf, sort)
 import qualified Data.Text as T
 import           GHC.Clock (getMonotonicTime)
 import           Network.Wai.Handler.Warp (testWithApplication)
-import           System.Directory (getTemporaryDirectory, removeFile)
-import           System.Environment (setEnv, unsetEnv)
-import           GHC.IO.Handle (hDuplicate, hDuplicateTo)
-import           System.IO (BufferMode (..), IOMode (..), hClose, hFlush, hSetBuffering, openTempFile, stderr, withFile)
-import qualified Network.Socket as N
 import           Test.Tasty
 import           Test.Tasty.HUnit
 import qualified Web.Scotty as S
 
-import           DashboardSpec (withTestDb)
 import           Hh200.Database
 import           Hh200.Inputs (defaultRunInputs)
 import           Hh200.Runner (ForegroundRun (..), runForeground)
-import           Hh200.Scanner (analyze, replaceStr)
-import           Hh200.Types (Snippet (..), snippet)
+import           Support.Env (withSocketPath, withStderrCaptured, withTestDb)
+import           Support.Script (compiledAt, refusedPort)
 
 spec :: TestTree
 spec = testGroup "CLI runs are recorded"
@@ -73,7 +65,7 @@ spec = testGroup "CLI runs are recorded"
             let nvu = 1000
                 expected l = ("error: GET http://127.0.0.1:" ++ show port ++ "/: connection failed:") `isPrefixOf` l
                              && "(Connection refused)" `isSuffixOf` l
-            (failed, run, _, err) <- withStderrCaptured $
+            ((failed, run, _), err) <- withStderrCaptured $
                 foregroundFor 1 port Nothing nvu "GET http://127.0.0.1:PORT/\nHTTP 200\n"
             assertBool "a VU failed" failed
             assertEqual "status" "failed" (runStatus run)
@@ -102,8 +94,7 @@ foreground = foregroundFor 0
 -- | 'foreground' with a @--duration@ in seconds; 0 runs the script once per VU.
 foregroundFor :: Int -> Int -> Maybe Int -> Int -> String -> IO (Bool, RunRow, [RequestDetail])
 foregroundFor duration port stopAfter nvu src = do
-    parsed <- analyze (snippet (T.pack (replaceStr "PORT" (show port) src)))
-    script <- either (\e -> assertFailure ("fixture does not parse: " ++ T.unpack e) >> fail "unparsed") pure parsed
+    script <- compiledAt port src
     let onStart stop = forM_ stopAfter $ \micros ->
             void $ forkIO (threadDelay micros >> stop)
     failed <- runForeground onStart ForegroundRun
@@ -130,42 +121,10 @@ assertEnded run = case runEndedAt run of
 
 -- | A fresh database, a private control socket, and the fixture server.
 withRun :: (Int -> IO a) -> IO a
-withRun act = withTestDb False $ withSocket $ testWithApplication (S.scottyApp app) act
+withRun act = withTestDb False $ withSocketPath $ \_ -> testWithApplication (S.scottyApp app) act
   where
     app = do
         S.get "/ok" $ S.text "fine"
         S.get "/slow" $ do
             S.liftIO (threadDelay 10000000)
             S.text "late"
-
--- | A loopback port nothing listens on, so connecting is refused at once.
-refusedPort :: IO Int
-refusedPort = bracket (N.socket N.AF_INET N.Stream N.defaultProtocol) N.close $ \sock -> do
-    N.bind sock (N.SockAddrInet 0 (N.tupleToHostAddress (127, 0, 0, 1)))
-    fromIntegral <$> N.socketPort sock
-
--- | Run with stderr sent to a file; return the result and what was written.
--- Safe because the suite runs one test at a time.
-withStderrCaptured :: IO (a, b, c) -> IO (a, b, c, String)
-withStderrCaptured act = do
-    tmp <- getTemporaryDirectory
-    (fp, h) <- openTempFile tmp "hh200-stderr"
-    hClose h
-    r <- withFile fp WriteMode $ \fh -> bracket (hDuplicate stderr) hClose $ \saved -> do
-        hDuplicateTo fh stderr
-        -- As in the binary: the duplicate would take the file's block buffering.
-        hSetBuffering stderr NoBuffering
-        act `finally` (hFlush stderr >> hDuplicateTo saved stderr)
-    err <- readFile fp
-    length err `seq` removeFile fp
-    let (a, b, c) = r
-    pure (a, b, c, err)
-
-withSocket :: IO a -> IO a
-withSocket act = do
-    tmp <- getTemporaryDirectory
-    (fp, h) <- openTempFile tmp "hh200-fg-uds"
-    hClose h
-    removeFile fp
-    setEnv "HH200_CONTROL_SOCKET" fp
-    act `finally` unsetEnv "HH200_CONTROL_SOCKET"

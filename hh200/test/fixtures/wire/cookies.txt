@@ -1,0 +1,99 @@
+===
+GET BASE/a
+[Cookies]
+a: 1
+b: 2
+-->
+GET /a
+cookie: a=1; b=2
+
+===
+GET BASE/a
+[Cookies]
+a: "q"
+-->
+GET /a
+cookie: a="q"
+
+===
+GET BASE/a
+[Cookies]
+a: x=y
+-->
+GET /a
+cookie: a=x=y
+
+=== N=t
+GET BASE/a
+[Cookies]
+a: {{N}}
+-->
+GET /a
+cookie: a=t
+
+===
+GET BASE/a
+[Cookies]
+a: 007
+-->
+GET /a
+cookie: a=007
+
+===
+GET BASE/a
+[Cookies]
+a: x%20y
+-->
+GET /a
+cookie: a=x%20y
+
+===
+GET BASE/a
+X-A: 1
+[Cookies]
+a: 1
+-->
+GET /a
+cookie: a=1
+x-a: 1
+
+===
+GET BASE/a
+Cookie: z=0
+[Cookies]
+a: 1
+-->
+GET /a
+cookie: z=0; a=1
+
+===
+POST BASE/a
+[Form]
+f: 1
+[Cookies]
+a: 1
+-->
+POST /a
+content-type: application/x-www-form-urlencoded
+cookie: a=1
+
+f=1
+
+===
+POST BASE/a
+X-A: 1
+[MultipartFormData]
+f: 1
+[Cookies]
+a: 1
+-->
+POST /a
+content-type: multipart/form-data; boundary=B
+cookie: a=1
+x-a: 1
+
+--B
+Content-Disposition: form-data; name="f"
+
+1
+--B--

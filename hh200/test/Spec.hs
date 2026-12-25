@@ -1,10 +1,15 @@
+-- | Every spec, in one run.
+module Main (main) where
+
 import           Test.Tasty
 import           Test.Tasty.Runners (NumThreads (..))
 
 import qualified CliSpec
 import qualified LspSpec
 import qualified ScannerSpec
-import qualified ExecutionSpec
+import qualified ReportSpec
+import qualified TestSuiteSpec
+import qualified TlsSpec
 import qualified DashboardSpec
 import qualified DatabaseSpec
 import qualified DiagnoseSpec
@@ -19,7 +24,8 @@ import qualified ValidateSpec
 import qualified CurlSpec
 import qualified CurlUnitSpec
 import qualified CurlFrontendSpec
-import qualified ExecutionRunSpec
+import qualified VariablesSpec
+import qualified VerdictSpec
 import qualified CorpusSpec
 import qualified ReleaseScriptSpec
 import qualified VersionSpec
@@ -33,7 +39,10 @@ main = defaultMain $ localOption (NumThreads 1) $ testGroup "Hh200 Tests"
   [ CliSpec.spec
   , LspSpec.spec
   , ScannerSpec.spec
-  , ExecutionSpec.spec
+  , VerdictSpec.spec
+  , VariablesSpec.spec
+  , TlsSpec.spec
+  , ReportSpec.spec
   , DashboardSpec.spec
   , DatabaseSpec.spec
   , DiagnoseSpec.spec
@@ -49,8 +58,8 @@ main = defaultMain $ localOption (NumThreads 1) $ testGroup "Hh200 Tests"
   , CurlSpec.spec
   , CurlUnitSpec.spec
   , CurlFrontendSpec.spec
-  , ExecutionRunSpec.spec
   , CorpusSpec.spec
   , ReleaseScriptSpec.spec
   , VersionSpec.spec
+  , TestSuiteSpec.spec
   ]

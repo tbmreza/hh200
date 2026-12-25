@@ -36,15 +36,15 @@ import           System.Timeout (timeout)
 import           Test.Tasty
 import           Test.Tasty.HUnit
 
-import           DashboardSpec (getLbs, postLbs, runReq, withDashboard, withScript, withTestDb)
 import           Hh200.Control (DashboardEndpoint (..), advertiseDashboard, controlSocketWriter, findDashboard, startControlListener)
 import           Hh200.Database (RunHealth (..), RunOrigin (..), closeDb, getRunHealth, getRunOrigin, initDb)
 import           Hh200.McpServer (endMcpSession, statusResult)
 import           Hh200.Runner (RunRequest (..), startRunFrom, stopRunFrom)
 import           Hh200.TokenBucketWorkerPool (summarizeSends)
-import           McpProtocolSpec
-    ( at, awaitSocket, callTool, eventually, isToolError, loopScript, runStatus, slowLoopScript, startCliRun, toolText
-    , withCountingServer, withMcp, withSocketPath )
+import           Support.Dashboard (getLbs, postLbs, runReq, withDashboard)
+import           Support.Env (withScript, withSocketPath, withTestDb)
+import           Support.Mcp (at, callTool, isToolError, toolText, withMcp)
+import           Support.Runs (awaitSocket, eventually, loopScript, runStatus, slowLoopScript, startCliRun, withCountingServer)
 
 spec :: TestTree
 spec = testGroup "Interplay"

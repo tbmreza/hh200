@@ -1,0 +1,284 @@
+===
+curl BASE/a
+-->
+GET /a
+
+===
+curl -X DELETE BASE/a
+-->
+DELETE /a
+
+===
+curl -X PUT -d x=1 BASE/a
+-->
+PUT /a
+content-type: application/x-www-form-urlencoded
+
+x=1
+
+===
+curl -d a=1 -d 'b=x y' BASE/a
+-->
+POST /a
+content-type: application/x-www-form-urlencoded
+
+a=1&b=x y
+
+===
+curl -d '{"a": 1}' -H 'Content-Type: application/json' BASE/a
+-->
+POST /a
+content-type: application/json
+
+{"a": 1}
+
+===
+curl --json '{"a": 1}' BASE/a
+-->
+POST /a
+accept: application/json
+content-type: application/json
+
+{"a": 1}
+
+===
+curl -H 'X-Q: "q"' BASE/a
+-->
+GET /a
+x-q: "q"
+
+===
+curl -H 'Content-Type: text/xml' -d '<a/>' BASE/a
+-->
+POST /a
+content-type: text/xml
+
+<a/>
+
+===
+curl -H 'X-T: {{y}}' -d '{{x}}' BASE/a
+-->
+POST /a
+content-type: application/x-www-form-urlencoded
+x-t: {{y}}
+
+{{x}}
+
+===
+curl 'BASE/a?x=1&y=a%20b'
+-->
+GET /a?x=1&y=a%20b
+
+===
+curl BASE
+-->
+GET /
+
+===
+curl 'BASE/a#f'
+-->
+GET /a
+
+===
+curl -d '' BASE/a
+-->
+POST /a
+content-type: application/x-www-form-urlencoded
+
+===
+curl -X POST BASE/a
+-->
+POST /a
+
+===
+curl -d 'é' BASE/a
+-->
+POST /a
+content-type: application/x-www-form-urlencoded
+
+é
+
+===
+curl -d '[1, 2]' BASE/a
+-->
+POST /a
+content-type: application/x-www-form-urlencoded
+
+[1, 2]
+
+===
+curl -d '{"a": "it'\''s"}' BASE/a
+-->
+POST /a
+content-type: application/x-www-form-urlencoded
+
+{"a": "it's"}
+
+===
+curl --request PATCH --header 'X-A: 1' --data 'a' --url BASE/a
+-->
+PATCH /a
+content-type: application/x-www-form-urlencoded
+x-a: 1
+
+a
+
+===
+curl -d @- BASE/a <<'EOF'
+line 1
+line 2
+EOF
+-->
+POST /a
+content-type: application/x-www-form-urlencoded
+
+line 1line 2
+
+===
+curl --data-raw '@x' BASE/a
+-->
+POST /a
+content-type: application/x-www-form-urlencoded
+
+@x
+
+===
+curl -H 'Authorization: Bearer t' BASE/a
+-->
+GET /a
+authorization: Bearer t
+
+===
+curl -sS -f -i BASE/a
+-->
+GET /a
+
+===
+curl -XPOST BASE/a
+-->
+POST /a
+
+===
+curl -dfoo BASE/a
+-->
+POST /a
+content-type: application/x-www-form-urlencoded
+
+foo
+
+===
+curl -H 'Cookie: a=1' BASE/a
+-->
+GET /a
+cookie: a=1
+
+===
+curl -H 'content-type: application/json' -d '{}' BASE/a
+-->
+POST /a
+content-type: application/json
+
+{}
+
+===
+curl -d 'C:\d' BASE/a
+-->
+POST /a
+content-type: application/x-www-form-urlencoded
+
+C:\d
+
+===
+curl -H 'X-B: `x`' -d 'a`b' BASE/a
+-->
+POST /a
+content-type: application/x-www-form-urlencoded
+x-b: `x`
+
+a`b
+
+===
+curl -X post BASE/a
+-->
+post /a
+
+===
+curl -H 'Host: h.example' BASE/a
+-->
+GET /a
+host: h.example
+
+===
+curl -H 'X-S:  two' BASE/a
+-->
+GET /a
+x-s: two
+
+===
+curl -H 'X-S:none' BASE/a
+-->
+GET /a
+x-s: none
+
+===
+curl -H 'User-Agent: z' BASE/a
+-->
+GET /a
+user-agent: z
+
+===
+curl -d '# x' BASE/a
+-->
+POST /a
+content-type: application/x-www-form-urlencoded
+
+# x
+
+===
+curl -H 'X-P: a#b' BASE/a
+-->
+GET /a
+x-p: a#b
+
+===
+curl -H 'http-referer: u' BASE/a
+-->
+GET /a
+http-referer: u
+
+===
+curl -H 'options: 1' BASE/a
+-->
+GET /a
+options: 1
+
+=== KEY=re_live
+curl -H "Authorization: Bearer $KEY" --json '{"a": 1}' BASE/a
+-->
+POST /a
+accept: application/json
+authorization: Bearer re_live
+content-type: application/json
+
+{"a": 1}
+
+=== WHO=hello world
+curl -d 'a=1' -d "b=$WHO" BASE/a
+-->
+POST /a
+content-type: application/x-www-form-urlencoded
+
+a=1&b=hello world
+
+===
+IMG=$(base64 -w 0 ./bin.dat)
+curl -X POST 'BASE/a' \
+  -H 'Content-Type: application/json' \
+  -d @- <<EOF
+{"files": [{"name": "bin.dat", "content": "$IMG"}]}
+EOF
+-->
+POST /a
+content-type: application/json
+
+{"files": [{"name": "bin.dat", "content": "AAH//lBORw=="}]}

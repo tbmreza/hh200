@@ -11,7 +11,7 @@ Planned features live in `ROADMAP.md`, not here. Don't start one unless the owne
   `LANG=C.UTF-8 stack test --ta '-p "!/not implemented yet/"'`, as CI (`.github/workflows/ci.yml`)
   does (its runner is already UTF-8). The filter leaves out `InterplaySpec`'s tests for features that
   don't exist yet; without it, those fail.
-  Without a UTF-8 locale, the `ExecutionRunSpec` non-Latin-1 test fails reading its temp script.
+  Without a UTF-8 locale, `WireSpec`'s "a script file is read as UTF-8" fails.
 - Tests run in `hh200/`, so they use paths relative to it (`min/`, `../examples`, `../LICENSE`).
 - The toolchain needs `downloads.haskell.org` (GHC), Hackage, and `github.com` (the `bel-expr`
   extra-dep in `hh200/stack.yaml`). Linking needs the system GMP library (`libgmp-dev`).
@@ -67,6 +67,25 @@ The owner chose these rules (Dec 2026). Code in `hh200/src/` follows them; keep 
   switch, and is created once per run and passed in `CourierCtx`.
 - A record built without one of its fields is only a warning here (`-Wmissing-fields`), and the
   missing field is a crash at runtime. Treat that warning as an error in new code.
+
+## Tests
+
+The owner chose these rules (Dec 2026). `TestSuiteSpec` fails when a file breaks one marked (checked).
+
+- **A file covers one promise hh200 makes**, not one source module, and starts by stating it in a
+  `-- |` comment above its `module` line (checked). To place a new test, read those comments. If none
+  fits, start a new file.
+- **Test from the outside.** When two tests would catch the same bug, keep the one that sees what a
+  user sees (the bytes sent, the text printed, the exit code) and delete the other. Test a function
+  directly only for what no outside test can reach, such as an expired certificate's message.
+- **Requests are checked in `test/fixtures/wire/*.txt`**: the script as you would write it, then the
+  request it must send. `WireSpec` explains the format. Write the expected request by hand; never
+  paste what hh200 sent. Other big tables go to data files too.
+- **Shared helpers live in `test/Support/`.** A spec never imports another spec (checked), and only
+  `Support.Env` makes temporary files or sets environment variables (checked).
+- **A file has at most 500 lines** (checked). Split it by promise, not into parts 1 and 2.
+- **Every spec runs from `Spec.hs`** (checked), and is listed in `hh200.cabal` and `package.yaml`.
+- **Deleting a test needs a reason**: name the test that would still catch the bug.
 
 ## Open fixes
 

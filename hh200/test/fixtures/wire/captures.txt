@@ -1,0 +1,166 @@
+===
+GET BASE/g
+HTTP 200
+[Captures]
+O: {{jsonpath "$.o"}}
+
+POST BASE/a
+{ "o": {{O}} }
+-->
+GET /g
+-->
+POST /a
+content-type: application/json
+
+{ "o": {"k":[1,2]} }
+
+===
+GET BASE/g
+HTTP 200
+[Captures]
+I: {{jsonpath "$.id"}}
+S: {{jsonpath "$.s"}}
+T: {{jsonpath "$.t"}}
+U: {{jsonpath "$.u"}}
+
+POST BASE/a/{{I}}
+X-S: {{S}}
+X-I: {{I}}
+[Query]
+s: {{S}}
+i: {{I}}
+u: {{U}}
+[Form]
+s: {{S}}
+i: {{I}}
+t: {{T}}
+[Cookies]
+i: {{I}}
+-->
+GET /g
+-->
+POST /a/5?s=a%20b%26c&i=5&u=%C3%A9%E2%9C%93
+content-type: application/x-www-form-urlencoded
+cookie: i=5
+x-i: 5
+x-s: a b&c
+
+s=a%20b%26c&i=5&t=q%22%5C
+
+===
+GET BASE/g
+HTTP 200
+[Captures]
+I: {{jsonpath "$.id"}}
+S: {{jsonpath "$.s"}}
+T: {{jsonpath "$.t"}}
+U: {{jsonpath "$.u"}}
+
+POST BASE/a
+{"s":"{{S}}","t":"{{T}}","i":{{I}},"u":"{{U}}"}
+-->
+GET /g
+-->
+POST /a
+content-type: application/json
+
+{"s":"a b&c","t":"q\"\\","i":5,"u":"é✓"}
+
+===
+GET BASE/g
+HTTP 200
+[Captures]
+I: {{jsonpath "$.id"}}
+S: {{jsonpath "$.s"}}
+T: {{jsonpath "$.t"}}
+U: {{jsonpath "$.u"}}
+
+GET BASE/a/{{S}}
+-->
+GET /g
+-->
+GET /a/a%20b&c
+
+===
+GET BASE/g
+HTTP 200
+[Captures]
+I: {{jsonpath "$.id"}}
+
+POST BASE/a
+{"n": {{I}}, "s": "x{{I}}y"}
+-->
+GET /g
+-->
+POST /a
+content-type: application/json
+
+{"n": 5, "s": "x5y"}
+
+===
+GET BASE/g
+HTTP 200
+[Captures]
+O: {{jsonpath "$.o"}}
+
+POST BASE/a
+{{O}}
+-->
+GET /g
+-->
+POST /a
+content-type: application/json
+
+{"k":[1,2]}
+
+===
+GET BASE/g
+HTTP 200
+[Captures]
+I: {{jsonpath "$.id"}}
+
+POST BASE/a
+Content-Type: text/plain
+`{{I}}-{{I}}`
+-->
+GET /g
+-->
+POST /a
+content-type: text/plain
+
+5-5
+
+===
+GET BASE/g
+HTTP 200
+[Captures]
+T: id-{{jsonpath "$.id"}}
+
+POST BASE/a
+{"t": {{T}}}
+-->
+GET /g
+-->
+POST /a
+content-type: application/json
+
+{"t": "id-5"}
+
+===
+GET BASE/g
+HTTP 200
+[Captures]
+I: {{jsonpath "$.id"}}
+
+POST BASE/a
+[Vars]
+TWO: {{I}}{{I}}
+ONE: {{I}}
+{"two": {{TWO}}, "one": {{ONE}}}
+-->
+GET /g
+-->
+POST /a
+content-type: application/json
+
+{"two": "55", "one": 5}

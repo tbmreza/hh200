@@ -1,0 +1,223 @@
+===
+GET BASE/a
+X-A: 1
+-->
+GET /a
+x-a: 1
+
+===
+GET BASE/a
+X-A: 2
+-->
+GET /a
+x-a: 2
+
+===
+GET BASE/a
+X-Q: "q"
+-->
+GET /a
+x-q: "q"
+
+===
+GET BASE/a
+X-C: a: b, c
+-->
+GET /a
+x-c: a: b, c
+
+===
+GET BASE/a
+X-H: #no
+-->
+GET /a
+x-h: #no
+
+===
+GET BASE/a
+X-S: a  b
+-->
+GET /a
+x-s: a  b
+
+===
+GET BASE/a
+Accept: application/json
+-->
+GET /a
+accept: application/json
+
+===
+GET BASE/a
+User-Agent: me/1
+-->
+GET /a
+user-agent: me/1
+
+===
+GET BASE/a
+Accept-Encoding: identity
+-->
+GET /a
+accept-encoding: identity
+
+===
+GET BASE/a
+X-B: {x}
+-->
+GET /a
+x-b: {x}
+
+===
+GET BASE/a
+X-D: $HOME `x`
+-->
+GET /a
+x-d: $HOME `x`
+
+===
+GET BASE/a
+X-E: a\b
+-->
+GET /a
+x-e: a\b
+
+===
+GET BASE/a
+Referer: https://a/b?c#d
+-->
+GET /a
+referer: https://a/b?c#d
+
+===
+GET BASE/a
+X-P: 100%
+-->
+GET /a
+x-p: 100%
+
+===
+GET BASE/a
+X_U: 1
+-->
+GET /a
+x_u: 1
+
+===
+GET BASE/a
+If-None-Match: "abc"
+-->
+GET /a
+if-none-match: "abc"
+
+===
+GET BASE/a
+Cookie: a=1; b=2
+-->
+GET /a
+cookie: a=1; b=2
+
+===
+GET BASE/a
+Authorization: Bearer t.o-k==
+-->
+GET /a
+authorization: Bearer t.o-k==
+
+===
+GET BASE/a
+Host: other.example
+-->
+GET /a
+host: other.example
+
+===
+GET BASE/a
+Connection: close
+-->
+GET /a
+connection: close
+
+===
+GET BASE/a
+X-Url: http://x/
+-->
+GET /a
+x-url: http://x/
+
+===
+GET BASE/a
+Date: Tue, 01 Jan 2030 00:00:00 GMT
+-->
+GET /a
+date: Tue, 01 Jan 2030 00:00:00 GMT
+
+===
+GET BASE/a
+X-A: 1
+X-B: 2
+X-A: 3
+-->
+GET /a
+x-a: 1
+x-a: 3
+x-b: 2
+
+===
+GET BASE/a
+X-A: é
+-->
+GET /a
+x-a: é
+
+===
+GET BASE/a
+X-A:
+-->
+GET /a
+x-a:
+
+=== N=7
+GET BASE/a
+X-A: p {{N}} s
+-->
+GET /a
+x-a: p 7 s
+
+===
+GET BASE/a
+X-A: \{{N}}
+-->
+GET /a
+x-a: {{N}}
+
+===
+GET BASE/a
+X-A: C:\d
+-->
+GET /a
+x-a: C:\d
+
+===
+POST BASE/a
+content-type: text/xml
+`x`
+-->
+POST /a
+content-type: text/xml
+
+x
+
+===
+POST BASE/a
+Content-Type: application/json
+-->
+POST /a
+content-type: application/json
+
+=== N=7
+GET BASE/a
+X-A: a \{{b}} {{N}}
+-->
+GET /a
+x-a: a {{b}} 7

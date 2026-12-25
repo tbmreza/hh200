@@ -1,7 +1,9 @@
+-- | How a load run is paced: the rate limiter never lets more through than its
+-- rate, and a virtual user pauses, resumes and stops when told.
 module TokenBucketWorkerPoolSpec (spec) where
 
 import           Control.Concurrent
-import           Control.Concurrent.STM (atomically, newTVarIO, readTVar, writeTVar)
+import           Control.Concurrent.STM (atomically, newTVarIO, writeTVar)
 import           System.Timeout (timeout)
 import           Test.Tasty
 import           Test.Tasty.HUnit

@@ -2,12 +2,11 @@
 
 -- | The curl front end ("Hh200.Curl"): shell-subset lexing and parsing, the
 -- constructs it refuses, lowering onto a 'CallItem', and @--emit-hhs@.
-module CurlFrontendSpec (spec, resendSnippet) where
+module CurlFrontendSpec (spec) where
 
 import           Test.Tasty
 import           Test.Tasty.HUnit
 
-import qualified Data.ByteString.Lazy.Char8 as L8
 import qualified Data.HashMap.Strict as HM
 import           Data.List (isInfixOf)
 import qualified Data.Text as Text
@@ -15,6 +14,7 @@ import qualified Data.Text as Text
 import qualified BEL
 import           Hh200.Curl
 import           Hh200.Scanner (analyze)
+import           Hh200.Template (Syntax (..), toSource, valueParts)
 import           Hh200.Types
 
 -- | The Resend snippet (email with a base64 image attachment), as a user would paste it.
@@ -301,6 +301,11 @@ emitTests = testGroup "--emit-hhs"
             Right script -> case callItems script of
                 [back] -> assertEqual "url" (rqUrl (ciRequestSpec ci)) (rqUrl (ciRequestSpec back))
                 other -> assertFailure ("expected one call item, got " ++ show (length other))
+    , testCase "text and templates are written so that they read back as the same parts" $ do
+        let same ps = fmap valueParts (toSource Plain ps) @?= Just ps
+        mapM_ same [ [BEL.R "{{a}} \\{{ {{{"], [BEL.R "\\\\", BEL.L "X", BEL.R "}} {{"], [BEL.L "X", BEL.L "Y"] ]
+        toSource Plain [BEL.R "{", BEL.L "X"] @?= Nothing
+        toSource Json [BEL.R "{\"a\": \"\\", BEL.L "X", BEL.R "\"}"] @?= Nothing
     , testCase "a URL with another scheme can't be emitted" $ do
         (ci, _) <- lowered "curl ftp://x/\n"
         assertBool "refused" (either ("http" `Text.isInfixOf`) (const False) (emitHhs ci))

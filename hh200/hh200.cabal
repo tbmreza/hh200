@@ -124,6 +124,7 @@ test-suite hh200-test
   type: exitcode-stdio-1.0
   main-is: Spec.hs
   other-modules:
+      CliSpec
       CorpusSpec
       CurlFrontendSpec
       CurlSpec
@@ -136,8 +137,6 @@ test-suite hh200-test
       DashboardSpec
       DatabaseSpec
       DiagnoseSpec
-      ExecutionRunSpec
-      ExecutionSpec
       EventStreamSpec
       FetchBodySpec
       ForegroundRunSpec
@@ -146,9 +145,20 @@ test-suite hh200-test
       McpProtocolSpec
       McpResourceSpec
       ReleaseScriptSpec
+      ReportSpec
       ScannerSpec
+      Support.Dashboard
+      Support.Env
+      Support.Mcp
+      Support.Runs
+      Support.Script
+      Support.Verdict
+      TestSuiteSpec
+      TlsSpec
       TokenBucketWorkerPoolSpec
       ValidateSpec
+      VariablesSpec
+      VerdictSpec
       VersionSpec
       WireSpec
   hs-source-dirs:

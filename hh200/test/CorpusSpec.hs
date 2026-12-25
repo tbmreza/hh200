@@ -9,7 +9,6 @@ module CorpusSpec (spec) where
 import qualified Data.Text as Text
 import           Control.Monad (filterM, forM)
 import           Data.List (isPrefixOf, isSuffixOf, sort)
-import qualified Data.ByteString.Lazy.Char8 as L8
 import           System.Directory (doesDirectoryExist, listDirectory)
 import           System.FilePath ((</>))
 import           System.IO (IOMode (ReadMode), hGetContents, hSetEncoding, utf8, withFile)
@@ -18,7 +17,7 @@ import           Test.Tasty
 import           Test.Tasty.HUnit
 
 import           Hh200.Scanner (analyze)
-import           Hh200.Types (Snippet (..), snippet)
+import           Hh200.Types (snippet)
 
 -- | Relative to the package directory, which is where @stack test@ runs.
 examplesRoot :: FilePath

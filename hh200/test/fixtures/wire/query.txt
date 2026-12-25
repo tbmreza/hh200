@@ -1,0 +1,156 @@
+===
+GET BASE/a
+[Query]
+a: 1
+b: x y
+-->
+GET /a?a=1&b=x%20y
+
+===
+GET BASE/a
+[Query]
+a: 1
+a: 2
+-->
+GET /a?a=1&a=2
+
+===
+GET BASE/a
+[Query]
+a: é&=+#%
+-->
+GET /a?a=%C3%A9%26%3D%2B%23%25
+
+===
+GET BASE/a
+[Query]
+a:
+-->
+GET /a?a=
+
+===
+GET BASE/a
+[Query]
+a: "q"
+-->
+GET /a?a=%22q%22
+
+===
+GET BASE/a
+[Query]
+a: true
+b: null
+c: 007
+d: 1.50
+e: 1e3
+-->
+GET /a?a=true&b=null&c=007&d=1.50&e=1e3
+
+=== N=x&y
+GET BASE/a
+[Query]
+a: {{N}}
+-->
+GET /a?a=x%26y
+
+===
+GET BASE/a
+[Query]
+a: [1, 2]
+-->
+GET /a?a=%5B1%2C%202%5D
+
+===
+GET BASE/a
+[Query]
+a: http://x/?y=1
+-->
+GET /a?a=http%3A%2F%2Fx%2F%3Fy%3D1
+
+===
+GET BASE/a
+[Query]
+a: \{{N}}
+-->
+GET /a?a=%7B%7BN%7D%7D
+
+===
+GET BASE/a
+[Query]
+a: b\c
+-->
+GET /a?a=b%5Cc
+
+===
+GET BASE/a
+[Query]
+a:   lead
+-->
+GET /a?a=lead
+
+===
+GET BASE/a
+[Query]
+a: {"x":1}
+-->
+GET /a?a=%7B%22x%22%3A1%7D
+
+===
+GET BASE/a
+[Query]
+a: file,note.txt
+-->
+GET /a?a=file%2Cnote.txt
+
+===
+GET BASE/a
+[Query]
+a: # x
+-->
+GET /a?a=%23%20x
+
+===
+GET BASE/a?z=0
+[Query]
+a: 1
+-->
+GET /a?z=0&a=1
+
+===
+GET BASE/a?
+[Query]
+a: 1
+-->
+GET /a?a=1
+
+===
+GET BASE/a#f
+[Query]
+a: 1
+-->
+GET /a?a=1
+
+===
+POST BASE/a
+[Query]
+d: 1
+{"a":1}
+-->
+POST /a?d=1
+content-type: application/json
+
+{"a":1}
+
+===
+GET BASE/a?z=0&
+[Query]
+a: 1
+-->
+GET /a?z=0&a=1
+
+=== N=3
+GET BASE/a?z={{N}}
+[Query]
+b: 2
+-->
+GET /a?z=3&b=2

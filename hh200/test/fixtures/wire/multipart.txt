@@ -1,0 +1,215 @@
+===
+POST BASE/a
+[MultipartFormData]
+a: 1
+-->
+POST /a
+content-type: multipart/form-data; boundary=B
+
+--B
+Content-Disposition: form-data; name="a"
+
+1
+--B--
+
+===
+PUT BASE/a
+[MultipartFormData]
+a: 1
+-->
+PUT /a
+content-type: multipart/form-data; boundary=B
+
+--B
+Content-Disposition: form-data; name="a"
+
+1
+--B--
+
+===
+PATCH BASE/a
+[MultipartFormData]
+a: 1
+-->
+PATCH /a
+content-type: multipart/form-data; boundary=B
+
+--B
+Content-Disposition: form-data; name="a"
+
+1
+--B--
+
+===
+DELETE BASE/a
+[MultipartFormData]
+a: 1
+-->
+DELETE /a
+content-type: multipart/form-data; boundary=B
+
+--B
+Content-Disposition: form-data; name="a"
+
+1
+--B--
+
+===
+POST BASE/a
+[MultipartFormData]
+a: 1
+a: 2
+-->
+POST /a
+content-type: multipart/form-data; boundary=B
+
+--B
+Content-Disposition: form-data; name="a"
+
+1
+--B
+Content-Disposition: form-data; name="a"
+
+2
+--B--
+
+===
+POST BASE/a
+[MultipartFormData]
+f: file,DIR/note.txt
+-->
+POST /a
+content-type: multipart/form-data; boundary=B
+
+--B
+Content-Disposition: form-data; name="f"; filename="note.txt"
+Content-Type: text/plain
+
+line1
+line2 {{N}} "q" \ é
+
+--B--
+
+===
+POST BASE/a
+[MultipartFormData]
+a: 007
+b: é
+c: "q"
+d:
+-->
+POST /a
+content-type: multipart/form-data; boundary=B
+
+--B
+Content-Disposition: form-data; name="a"
+
+007
+--B
+Content-Disposition: form-data; name="b"
+
+é
+--B
+Content-Disposition: form-data; name="c"
+
+"q"
+--B
+Content-Disposition: form-data; name="d"
+
+
+--B--
+
+=== N=x y
+POST BASE/a
+[MultipartFormData]
+a: {{N}}
+-->
+POST /a
+content-type: multipart/form-data; boundary=B
+
+--B
+Content-Disposition: form-data; name="a"
+
+x y
+--B--
+
+===
+POST BASE/a
+[MultipartFormData]
+é: 1
+-->
+POST /a
+content-type: multipart/form-data; boundary=B
+
+--B
+Content-Disposition: form-data; name="é"
+
+1
+--B--
+
+===
+POST BASE/a
+X-A: 1
+[Query]
+q: 1
+[MultipartFormData]
+a: 1
+-->
+POST /a?q=1
+content-type: multipart/form-data; boundary=B
+x-a: 1
+
+--B
+Content-Disposition: form-data; name="a"
+
+1
+--B--
+
+===
+POST BASE/a
+Content-Type: multipart/form-data
+[MultipartFormData]
+a: 1
+-->
+POST /a
+content-type: multipart/form-data; boundary=B
+
+--B
+Content-Disposition: form-data; name="a"
+
+1
+--B--
+
+===
+POST BASE/a
+Content-Type: multipart/mixed
+[MultipartFormData]
+a: 1
+-->
+POST /a
+content-type: multipart/mixed; boundary=B
+
+--B
+Content-Disposition: form-data; name="a"
+
+1
+--B--
+
+===
+POST BASE/a
+[MultipartFormData]
+user[avatar]: x
+a"b.c: y
+-->
+POST /a
+content-type: multipart/form-data; boundary=B
+
+--B
+Content-Disposition: form-data; name="user[avatar]"
+
+x
+--B
+Content-Disposition: form-data; name="a%22b.c"
+
+y
+--B--

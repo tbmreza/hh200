@@ -1,8 +1,8 @@
 {-# LANGUAGE OverloadedStrings #-}
 
--- Tests for `validate_script`: the pure-ish lexer + parser validation and the
--- MCP wire shape it produces.
-module ValidateSpec where
+-- | What the MCP tool @validate_script@ reports about a script, and the JSON it
+-- puts that in.
+module ValidateSpec (spec) where
 
 import Test.Tasty
 import Test.Tasty.HUnit

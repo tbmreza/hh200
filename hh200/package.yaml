@@ -157,6 +157,7 @@ tests:
     - wai
     - warp
     other-modules:
+    - CliSpec
     - CorpusSpec
     - CurlFrontendSpec
     - CurlSpec
@@ -169,8 +170,6 @@ tests:
     - DashboardSpec
     - DatabaseSpec
     - DiagnoseSpec
-    - ExecutionRunSpec
-    - ExecutionSpec
     - EventStreamSpec
     - FetchBodySpec
     - ForegroundRunSpec
@@ -179,9 +178,20 @@ tests:
     - McpProtocolSpec
     - McpResourceSpec
     - ReleaseScriptSpec
+    - ReportSpec
     - ScannerSpec
+    - Support.Dashboard
+    - Support.Env
+    - Support.Mcp
+    - Support.Runs
+    - Support.Script
+    - Support.Verdict
+    - TestSuiteSpec
+    - TlsSpec
     - TokenBucketWorkerPoolSpec
     - ValidateSpec
+    - VariablesSpec
+    - VerdictSpec
     - VersionSpec
     - WireSpec
 
