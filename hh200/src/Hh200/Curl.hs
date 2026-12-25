@@ -726,7 +726,7 @@ curlToScript :: Text -> Either Diagnostic (Script, [Text])
 curlToScript src = do
     snippet <- parseCurlSnippet (Text.unpack src)
     (ci, warnings) <- either (\e -> Left (Diagnostic (SrcSpan (1, 1) (1, 2)) ParseError e "")) Right (lowerCurl snippet)
-    Right (Script { config = defaultScriptConfig, callItems = [ci], index = emptyDocIndex }, warnings)
+    Right (Script { config = defaultScriptConfig, scriptLoad = Nothing, callItems = [ci], index = emptyDocIndex }, warnings)
 
 -- | The @.hhs@ equivalent of a lowered call item, when @.hhs@ can express it:
 -- the URL must start with @http@ or a template. A JSON object body is written

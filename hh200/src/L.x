@@ -48,6 +48,14 @@ tokens :-
     then     { tok (\p _ -> KW_THEN p) }
     HTTP     { endEntries (tok (\p _ -> KW_HTTP p)) }
 
+    -- Only as a section line, so a header may still be called @Load@.
+    Load  / { bracketed }  { tok (\p _ -> KW_LOAD p) }
+    Specs / { bracketed }  { startSpecs }
+
+    -- A line of [Specs], such as @p95 <= 1s@: a word, then a comparison. Without
+    -- ":", "/" and "{", so the first request's line is never read as one.
+    <specs> $alpha [$printable # [\# \< \> \= \! \: \/ \{]]* [\< \> \= \!] [$printable # \#]*  { tok (\p s -> SPEC p s) }
+
     Configs           { tok (\p _ -> KW_CONFIGS p) }
     Query             { startEntries (\p -> KW_QUERY p) }
     FormParams        { startEntries (\p -> KW_FORM p) }
@@ -104,8 +112,17 @@ endOfLine inp len = do
 startEntries :: (AlexPosn -> Token) -> AlexInput -> Int -> Alex Token
 startEntries t inp len = alexSetStartCode entries >> tok (\p _ -> t p) inp len
 
+-- | @[Specs]@ puts the lexer in the @specs@ start code, up to the next section
+-- or request.
+startSpecs :: AlexInput -> Int -> Alex Token
+startSpecs inp len = alexSetStartCode specs >> tok (\p _ -> KW_SPECS p) inp len
+
 endEntries :: (AlexInput -> Int -> Alex Token) -> AlexInput -> Int -> Alex Token
 endEntries action inp len = alexSetStartCode 0 >> action inp len
+
+-- | The word stands alone between square brackets.
+bracketed :: user -> AlexInput -> Int -> AlexInput -> Bool
+bracketed _ (_, prev, _, _) _ (_, _, _, s) = prev == '[' && take 1 s == "]"
 
 beforeColon :: user -> AlexInput -> Int -> AlexInput -> Bool
 beforeColon _ _ _ (_, _, _, s) = take 1 (dropWhile (`elem` " \t") s) == ":"
@@ -275,6 +292,8 @@ data Token =
   | KW_THEN      AlexPosn
   | KW_HTTP      AlexPosn
 
+  | KW_LOAD      AlexPosn
+  | KW_SPECS     AlexPosn
   | KW_CONFIGS   AlexPosn
   | KW_QUERY     AlexPosn
   | KW_FORM      AlexPosn
@@ -295,6 +314,7 @@ data Token =
   | JSONPATH    AlexPosn String
 
   | LINE       AlexPosn String
+  | SPEC       AlexPosn String  -- p95 <= 1s
   | EOF        AlexPosn
   | LEX_ERROR  AlexPosn String
     deriving (Eq, Show)
@@ -318,6 +338,8 @@ getPos t = case t of
     QUOTE p -> p
     KW_THEN p -> p
     KW_HTTP p -> p
+    KW_LOAD p -> p
+    KW_SPECS p -> p
     KW_CONFIGS p -> p
     KW_QUERY p -> p
     KW_FORM p -> p
@@ -334,6 +356,7 @@ getPos t = case t of
     RHS p _ -> p
     JSONPATH p _ -> p
     LINE p _ -> p
+    SPEC p _ -> p
     LEX_ERROR p _ -> p
     EOF p -> p
 
@@ -359,6 +382,8 @@ tokenSpan t = (offset, len)
         QUOTE _ -> 1
         KW_THEN _ -> 4
         KW_HTTP _ -> 4
+        KW_LOAD _ -> 4 -- Load
+        KW_SPECS _ -> 5 -- Specs
         KW_CONFIGS _ -> 7 -- Configs
         KW_QUERY _ -> 5 -- Query
         KW_FORM _ -> 4 -- Form (also FormParams)
@@ -375,6 +400,7 @@ tokenSpan t = (offset, len)
         RHS _ s -> length s -- includes colon
         JSONPATH _ s -> length s
         LINE _ s -> length s -- includes >
+        SPEC _ s -> length s
         LEX_ERROR _ _ -> 1
         EOF _ -> 0
 }

@@ -8,6 +8,12 @@ and this project adheres to the
 
 ## Unreleased
 
+### Added
+
+- `[Load]` (`users`, `within`) and `[Specs]` (`failed == 0`, `p95 <= 1s`) above the first request make a
+  script a load test with a verdict: passed (exit 0), failed (1), or inconclusive (3) when hh200 or its
+  machine, not the target, went wrong.
+
 ### Changed
 
 - A script that doesn't compile is reported with its file, line and column, the source line, and a

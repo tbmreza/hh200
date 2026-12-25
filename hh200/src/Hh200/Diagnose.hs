@@ -220,7 +220,8 @@ explain src before rest stop (stopLine, stopCol)
     sectionProblem = case onLine of
         (open@(LIST_OPN _) : more)
             | not (Text.null bracketed), Text.all isAlpha bracketed -> case () of
-                _ | bracketed `notElem` (requestSections ++ responseSections ++ ["FormParams"]) ->
+                _ | bracketed `elem` runSections -> Nothing
+                  | bracketed `notElem` (requestSections ++ responseSections ++ ["FormParams"]) ->
                         Just (Finding (Just open) ("unknown section [" <> bracketed <> "]") (sectionHint bracketed))
                   | bracketed `notElem` responseSections, hasResponse ->
                         Just (Finding (Just open) ("[" <> bracketed <> "] belongs to the request")
@@ -305,7 +306,9 @@ explain src before rest stop (stopLine, stopCol)
         [] -> here "the script has no request" requestShape
         (QUOTED _ _ : _) | not (isHeaderLine onLine) ->
             here "this name has no request" "write 'METHOD URL' on the line below the name"
-        _ -> here "this line isn't complete" requestShape
+        _ | not inItem, any ((== Just "Load") . sectionName) before ->
+                here "the script has no request" "write the request the users send below [Load]"
+          | otherwise -> here "this line isn't complete" requestShape
 
 -- | Why the lexer doesn't read a word as a name in a section, if it doesn't.
 nameProblem :: Text -> Text -> Maybe Text
@@ -370,7 +373,8 @@ closestMethod name = find near methods
             suffix = maybe 0 (\(s, _, _) -> Text.length s) (Text.commonPrefixes (Text.reverse a') (Text.reverse b'))
         in max (Text.length a') (Text.length b') - suffix <= 1
 
-requestSections, responseSections :: [Text]
+runSections, requestSections, responseSections :: [Text]
+runSections = ["Load", "Specs"]
 requestSections = ["Configs", "Query", "Form", "MultipartFormData", "Cookies", "Vars"]
 responseSections = ["Captures", "Asserts"]
 
@@ -381,13 +385,15 @@ sectionHint name = case Text.toLower name of
     "multipart" -> "did you mean [MultipartFormData]?"
     "headers" -> "headers have no section: write them right below the URL"
     "body" -> "a body has no section: write it below the headers"
-    lower | Just s <- find ((== lower) . Text.toLower) (requestSections ++ responseSections) ->
+    lower | Just s <- find ((== lower) . Text.toLower) (runSections ++ requestSections ++ responseSections) ->
         "did you mean [" <> s <> "]?"
     _ -> "a request has " <> list requestSections <> "; a response has " <> list responseSections
   where list = Text.intercalate ", " . map (\s -> "[" <> s <> "]")
 
 sectionName :: Token -> Maybe Text
 sectionName t = case t of
+    KW_LOAD _ -> Just "Load"
+    KW_SPECS _ -> Just "Specs"
     KW_CONFIGS _ -> Just "Configs"
     KW_QUERY _ -> Just "Query"
     KW_FORM _ -> Just "Form"

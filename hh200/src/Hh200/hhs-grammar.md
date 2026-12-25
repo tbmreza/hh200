@@ -4,7 +4,7 @@ An hh200 script is a sequence of *call items*; each describes an HTTP request
 and, optionally, the response to expect.
 
 ```
-script    := call_item (newline+ call_item)*
+script    := [load] call_item (newline+ call_item)*
 call_item := [name | deps "then" name] request [response]
 request   := [method] url newline [headers] [squares] [body] newline
 response  := ["HTTP" codes newline] [headers] [squares] [body] newline
@@ -62,6 +62,48 @@ without `--record`. A request without a body is sent without a `Content-Type`.
 
 A script that doesn't compile sends nothing: hh200 prints where it stopped and
 a hint, and exits with 2. A failed request or check exits with 1.
+
+## Load runs
+
+`[Load]`, above the first request, makes the script a load test that ends with
+a verdict:
+
+```hhs
+[Load]
+users: 1200
+within: 10s
+
+[Specs]
+failed == 0
+p95 <= 1s
+
+POST http://localhost:8080/orders
+{ "item": "mug" }
+HTTP 201
+```
+
+- `users` each run the script once, from the first request to the last.
+- `within` spreads their starts evenly over that time. Without it, or with
+  `0s`, everyone starts at the same instant.
+- `[Specs]` is what the whole run must meet, one per line:
+  - `failed <= 5`, `failed <= 1%` or `failed == 0`: users whose script failed.
+    Without such a line, `failed == 0` applies.
+  - `p95 <= 1s` (`p1` to `p99`, `<=` or `<`): response times over all requests,
+    from sending one to the end of its response. A request without a response
+    counts as slower than any limit.
+
+The verdict is printed on stdout and sets the exit status:
+
+- `passed` (0): every spec holds.
+- `failed` (1): a spec doesn't.
+- `inconclusive` (3): hh200's own side went wrong, so the run says nothing about
+  the target: a user started more than 100 ms late, this machine ran out of
+  files or ports, a request couldn't be made (an unbound variable, say), or the
+  run was stopped. Only wrong answers, enough of them to break the `failed`
+  spec, still make such a run `failed`.
+
+`--nvu`, `--duration` and `--output` can't be combined with `[Load]`, and the
+dashboard doesn't run such a script yet.
 
 ## Text bodies
 

@@ -1,0 +1,12 @@
+# "It has to work for 1,200 users at the same time", read as: 1,200 users
+# arrive within 10 seconds. Exits 0 (passed), 1 (failed) or 3 (inconclusive).
+[Load]
+users: 1200
+within: 10s
+
+[Specs]
+failed == 0
+p95 <= 1s
+
+POST http://localhost:8080/echo
+{ "item": "mug" }

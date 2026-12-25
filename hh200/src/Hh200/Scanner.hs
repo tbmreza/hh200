@@ -34,6 +34,7 @@ import Hh200.Types (Script(..), HostInfo(..), Snippet(..), defaultHostInfo, SrcP
 import           L ( AlexPosn (..), LexError (..), Token (..)
                   , alexScanTokens, getPos, lexErrorMsg )
 import           P (ParseFailure (..), parse, stripRhs)
+import           Hh200.Verdict (parseSpec, parseWithin)
 import           Hh200.Diagnose (diagnoseLexError, diagnoseParseFailure, isBody, isHttp, renderDiagnostic, sectionName)
 
 
@@ -90,7 +91,7 @@ scanSafe = alexScanTokens
 
 -- | Parse a token list into a 'Script' (with its semantic index).
 parseTokens :: [Token] -> IO (Either ParseFailure Script)
-parseTokens tokens | Just e <- strayAfterUrlOrStatus tokens = pure (Left e)
+parseTokens tokens | Just e <- strayAfterUrlOrStatus tokens <|> loadProblem tokens = pure (Left e)
 parseTokens tokens = do
     res <- runExceptT (parse tokens)
     pure $ case res of
@@ -128,22 +129,35 @@ clashingParts = go []
 -- | The first @[Configs]@ entry that isn't a setting, or whose value isn't
 -- one. The parser drops the positions this needs.
 configProblem :: [Token] -> Maybe ParseFailure
-configProblem (KW_CONFIGS _ : LIST_CLS _ : rest) = entries rest
+configProblem (KW_CONFIGS _ : LIST_CLS _ : rest) = either Just configProblem (checkSettings settings unknown rest)
+  where
+    unknown s
+        | map toLower s `elem` ["location", "follow", "follow-redirects", "followlocation"] =
+            "redirects are followed, unless the script expects one, as in HTTP 302"
+        | otherwise = "[Configs] takes 'timeout: 60s' and 'events: 3'"
+    settings =
+        [ ("timeout", (isJust . parseDuration, "not a duration", "write timeout: 500ms, 60s or 2m, up to a day"))
+        , ("events", (isJust . parseCount, "not a number of events", "write a whole number from 1 to 1000000, as in events: 3")) ]
+configProblem (_ : ts) = configProblem ts
+configProblem [] = Nothing
+
+-- | A setting's check, and the message and hint for a value that fails it.
+type Setting = (Text -> Bool, Text, Text)
+
+-- | Check a section's entries: 'Left' the first that isn't a setting, or whose
+-- value isn't one, 'Right' the tokens after the section. The function hints at
+-- what to write in place of an unknown setting.
+checkSettings :: [(String, Setting)] -> (String -> Text) -> [Token] -> Either ParseFailure [Token]
+checkSettings settings unknownHint = entries
   where
     entries ts = case ts of
         LN _ : more -> entries more
         name@(IDENTIFIER _ s) : more | Just (valid, problem, hint) <- lookup s settings -> case more of
             value : more' | Just v <- valueOf value ->
-                if valid (Text.pack v) then entries more' else Just (Refused (valueStart value v) problem hint)
-            _ -> Just (Refused name (Text.pack s <> " needs a value") hint)
-        name@(IDENTIFIER _ s) : _ -> Just $ Refused name ("unknown setting \"" <> Text.pack s <> "\"") $
-            if map toLower s `elem` ["location", "follow", "follow-redirects", "followlocation"]
-                then "redirects are followed, unless the script expects one, as in HTTP 302"
-                else "[Configs] takes 'timeout: 60s' and 'events: 3'"
-        _ -> configProblem ts
-    settings =
-        [ ("timeout", (isJust . parseDuration, "not a duration", "write timeout: 500ms, 60s or 2m, up to a day"))
-        , ("events", (isJust . parseCount, "not a number of events", "write a whole number from 1 to 1000000, as in events: 3")) ]
+                if valid (Text.pack v) then entries more' else Left (Refused (valueStart value v) problem hint)
+            _ -> Left (Refused name (Text.pack s <> " needs a value") hint)
+        name@(IDENTIFIER _ s) : _ -> Left (Refused name ("unknown setting \"" <> Text.pack s <> "\"") (unknownHint s))
+        _ -> Right ts
 
     valueOf t = case t of
         RHS _ s -> Just (trimQuotes (stripRhs s))
@@ -155,8 +169,45 @@ configProblem (KW_CONFIGS _ : LIST_CLS _ : rest) = entries rest
             let k = length (takeWhile (`elem` (": " :: String)) s)
             in IDENTIFIER (AlexPn (o + k) l (c + k)) (drop k s)
         _ -> t
-configProblem (_ : ts) = configProblem ts
-configProblem [] = Nothing
+
+-- | What is wrong with the script's @[Load]@ and @[Specs]@. They come first,
+-- in that order, because they are about the whole run.
+loadProblem :: [Token] -> Maybe ParseFailure
+loadProblem tokens = case dropWhile isLineEnd tokens of
+    LIST_OPN _ : load@(KW_LOAD _) : LIST_CLS _ : rest -> case checkSettings settings unknown rest of
+        Left e -> Just e
+        Right after
+            | null [ () | IDENTIFIER _ "users" <- rest' ] -> Just (Refused load "[Load] doesn't say how many users" "write users: 1200 below it")
+            | name : _ <- [ t | t@(IDENTIFIER _ s) <- rest', length [ () | IDENTIFIER _ s' <- rest', s' == s ] > 1 ] ->
+                Just (Refused name "this setting is given twice" "keep one of them")
+            | otherwise -> specsProblem after
+          where rest' = take (length rest - length after) rest
+    LIST_OPN _ : specs@(KW_SPECS _) : _ -> Just (Refused specs "[Specs] needs a [Load]"
+        "[Specs] judges a load run: put [Load] with users: 1200 above it")
+    ts -> misplaced ts
+  where
+    isLineEnd t = case t of { LN _ -> True; _ -> False }
+    settings =
+        [ ("users", (isJust . parseCount, "not a number of users", "write a whole number from 1 to 1000000, as in users: 1200"))
+        , ("within", (isJust . parseWithin, "not a duration", "write within: 10s, or 0s to start everyone at the same instant")) ]
+    unknown _ = "[Load] takes 'users: 1200' and 'within: 10s'"
+
+    specsProblem ts = case ts of
+        LIST_OPN _ : specs@(KW_SPECS _) : LIST_CLS _ : rest -> specLines specs False rest
+        _ -> misplaced ts
+    specLines specs some ts = case ts of
+        LN _ : more -> specLines specs some more
+        t@(SPEC _ s) : more -> case parseSpec (Text.pack s) of
+            Right _ -> specLines specs True more
+            Left (msg, hint) -> Just (Refused t msg hint)
+        t@(IDENTIFIER _ _) : _ -> Just (Refused t "this isn't a spec" "write failed == 0 or p95 <= 1s")
+        _ | some -> misplaced ts
+          | otherwise -> Just (Refused specs "[Specs] has no entries" "write failed == 0 or p95 <= 1s below it")
+
+    misplaced ts = case [ (t, name) | t <- ts, Just name <- [sectionName t], name `elem` ["Load", "Specs"] ] of
+        (t, name) : _ -> Just (Refused t ("[" <> name <> "] is in the wrong place")
+            "write [Load] once, then [Specs], above the first request and its name")
+        [] -> Nothing
 
 -- | The grammar lets headers start on the URL's or the status's line, so
 -- @GET http://x/a b@ would read as @http://x/a@ and an empty header @b@, and

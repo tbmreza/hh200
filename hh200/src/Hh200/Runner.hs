@@ -15,6 +15,7 @@ module Hh200.Runner
   , startRun
   , ForegroundRun (..)
   , runForeground
+  , runLoad
   , fetchBody
   , runOnce
   , defaultRunName
@@ -24,17 +25,19 @@ module Hh200.Runner
   ) where
 
 
+import           Control.Applicative ((<|>))
 import           Control.Concurrent (forkIO, threadDelay, newEmptyMVar, takeMVar, putMVar, readMVar, tryReadMVar, MVar)
-import           Control.Concurrent.STM (atomically, check, newTVarIO, readTVar, writeTVar, newTQueueIO, readTQueue, flushTQueue, writeTQueue, TQueue)
+import           Control.Concurrent.STM (atomically, check, modifyTVar', newTVarIO, readTVar, readTVarIO, registerDelay, writeTVar, TVar, newTQueueIO, readTQueue, flushTQueue, writeTQueue, TQueue)
 import           Control.Monad (forM_, when, replicateM, void)
 import           Control.Monad.IO.Class (liftIO)
 import           Control.Monad.Trans.Except (ExceptT (..), runExceptT, except, throwE)
 import           Data.Aeson (Value, object, (.=), FromJSON (..), withObject, (.:), (.:?), (.!=))
 import           Data.Int (Int64)
-import           Control.Exception (SomeException, displayException, try)
+import           Control.Exception (SomeException, displayException, fromException, try)
 import           Data.Maybe (fromMaybe, isJust, isNothing)
 import           Data.Text (Text)
 import qualified Data.Text as Text
+import           GHC.Clock (getMonotonicTime)
 import           Database.SQLite.Simple (Connection, withTransaction)
 import           System.Directory (canonicalizePath, doesFileExist, makeAbsolute)
 import           System.Environment (getEnvironment, lookupEnv)
@@ -44,7 +47,7 @@ import           System.Timeout (timeout)
 
 import           Hh200.Control (ControlSignal (..), controlSocketPath, parseControlSignal, startControlListener)
 import           Hh200.Database (initDb, closeDb, insertRun, finishRun, getLatestRunningRun, RunRow (..), RREndTime (..), insertCapturedRequest, CapturedRequest (..), RunOrigin)
-import           Hh200.Execution (CaptureCtx (..), CourierCtx (..), newReporterWith, plainException, runScriptFinalEnv, wasReported)
+import           Hh200.Execution (AssertionFailure (..), CaptureCtx (..), CourierCtx (..), Exchange (..), Reporter, localFault, newReporterWith, plainException, runScriptFinalEnv, wasReported)
 import           Hh200.Inputs (seedEnv)
 import qualified BEL
 import qualified Data.ByteString.Lazy as BL
@@ -52,8 +55,9 @@ import qualified Network.HTTP.Client as HC
 import           Hh200.Inputs (RunInputs (..), FilePolicy (..), confinedPath, externalVars)
 import qualified Hh200.Http as Http
 import           Hh200.Scanner (analyze, diagnostics)
-import           Hh200.TokenBucketWorkerPool (courier, RunState (..))
-import           Hh200.Types (Script (..), Diagnostic (..), SrcSpan (..))
+import           Hh200.TokenBucketWorkerPool (courier, courierWith, summarizeSends, RunState (..))
+import           Hh200.Verdict (Outcome (..), Results (..), UserEnd (..), Verdict (..), judge, lateAfterMs)
+import           Hh200.Types (Load (..), Script (..), Diagnostic (..), SrcSpan (..))
 
 -- | A start-run request body. @name@ may be blank; @script@ is a
 -- server-side @.hhs@ path; @nvu@/ @duration@ mirror the CLI's @--nvu@ /
@@ -120,6 +124,8 @@ runPlan req
                                         then [((1, 1) :: (Int, Int), err)]
                                         else [ (spanStart (diagSpan d), diagMessage d) | d <- diags ]
                                 pure $ planInvalid errs
+                            Right script | Just _ <- scriptLoad script ->
+                                pure $ planInvalid [((1, 1) :: (Int, Int), loadIsForCli)]
                             Right script ->
                                 pure $ planOk (reqNvu req) (reqDuration req) (length (callItems script))
 
@@ -173,7 +179,14 @@ resolveScript :: RunRequest -> ExceptT StartError IO (FilePath, Script)
 resolveScript req = do
     path <- liftEither' StartRejected (resolveScriptPath (Text.unpack (reqScript req)))
     script <- liftEither' StartRejected (analyze path)
-    pure (path, script)
+    case scriptLoad script of
+        Just _ -> throwE (StartRejected loadIsForCli)
+        Nothing -> pure (path, script)
+
+-- | Running such a script without judging it would call a broken spec
+-- @completed@.
+loadIsForCli :: Text
+loadIsForCli = "the dashboard can't run a script with [Load] yet; run it from the command line"
 
 -- | ??: specify the why and the when of ensuring no active runs.
 ensureNoActiveRun :: Connection -> ExceptT StartError IO ()
@@ -260,7 +273,7 @@ launchWorkers conn runId inputs script sock nvu duration rampUp = do
     reporter <- newReporterWith (riVerbose inputs)
     forM_ (zip [0 ..] drawer) $ \(workerId, hole) -> do
         _ <- forkIO $ do
-            when (workerId > 0) $ threadDelay (staggerMicros rampUp nvu workerId)
+            when (workerId > 0) $ threadDelay (staggerMicros (rampUp * 1000000) nvu workerId)
             courier reporter (Just (capCtx workerId)) newMgr inputs script (cue, duration) hole
         pure ()
 
@@ -279,11 +292,11 @@ launchWorkers conn runId inputs script sock nvu duration rampUp = do
     pure ()
 
 -- | Microseconds to wait before starting worker @i@ (0-based) of @nvu@, given a
--- total ramp window of @rampUp@ seconds. 0 when there's nothing to ramp.
+-- total ramp window of @rampUp@ microseconds. 0 when there's nothing to ramp.
 staggerMicros :: Int -> Int -> Int -> Int
 staggerMicros rampUp nvu i
     | rampUp <= 0 || nvu <= 1 = 0
-    | otherwise = (rampUp * 1000000 * i) `div` (nvu - 1)
+    | otherwise = (rampUp * i) `div` (nvu - 1)
 
 -- | Start a run's capture writer. Returns the 'CaptureCtx' for a worker id,
 -- and an action that writes out everything queued so far and stops the
@@ -320,7 +333,79 @@ data ForegroundRun = ForegroundRun
 -- Returns 'True' when a virtual user failed. A database that can't take the
 -- run row only costs the recording: the script still runs.
 runForeground :: (IO () -> IO ()) -> ForegroundRun -> IO Bool
-runForeground onStart fr = do
+runForeground onStart fr = foregroundWith onStart fr vu finish
+  where
+    vu reporter capCtx newMgr cue _ hole =
+        courier reporter capCtx newMgr (frInputs fr) (frScript fr) (cue, frDuration fr) hole
+    finish results = pure (failed, status)
+      where
+        failed = or [ b | Just b <- results ]
+        status | failed                 = "failed"
+               | any isNothing results  = "cancelled"
+               | otherwise              = "completed"
+
+-- | Run a @[Load]@ script like 'runForeground', and judge the run: each user
+-- runs the script once, their starts spread evenly over the load's window. The
+-- run is recorded as @completed@, @failed@ or @inconclusive@, or @cancelled@
+-- when it was stopped and nothing was certain by then.
+runLoad :: (IO () -> IO ()) -> ForegroundRun -> Load -> IO Verdict
+runLoad onStart fr load = do
+    began <- newEmptyMVar
+    exchanges <- newTVarIO []
+    let onStart' stop = getMonotonicTime >>= putMVar began >> onStart stop
+        vu reporter capCtx newMgr cue i hole = do
+            start <- readMVar began
+            let intended = start + fromIntegral (staggerMicros (loadWithin load) (loadUsers load) i) / 1e6
+            firstSend <- newTVarIO Nothing
+            sleepUntil cue intended
+            r <- courierWith
+                (\ex -> atomically $ do
+                    modifyTVar' firstSend (<|> Just (exLeftAt ex))
+                    modifyTVar' exchanges (ex :))
+                reporter capCtx newMgr (frInputs fr) (frScript fr) (cue, 0)
+            sent <- readTVarIO firstSend
+            putMVar hole (either endOf (const (maybe Unfinished (const Finished) sent)) r, (,) intended <$> sent)
+        finish users = do
+            seen <- readTVarIO exchanges
+            let ends = [ maybe Unfinished fst u | u <- users ]
+                verdict = judge load Results
+                    { rsEnds = ends
+                    , rsTimes = [ if exAnswered ex then Just (exMillis ex) else Nothing | ex <- seen ]
+                    , rsHealth = summarizeSends lateAfterMs
+                        [ (intended * 1000, left * 1000) | Just (_, Just (intended, left)) <- users ]
+                    }
+            pure (verdict, case vdOutcome verdict of
+                Passed -> "completed"
+                Failed -> "failed"
+                Inconclusive | Unfinished `elem` ends -> "cancelled"
+                             | otherwise -> "inconclusive")
+    foregroundWith onStart' fr { frNvu = loadUsers load, frDuration = 0 } vu finish
+  where
+    endOf e
+        | Just why <- localFault e = OurFault why
+        | Just (AssertionFailure _) <- fromException e = WrongAnswer
+        | otherwise = NoAnswer
+
+    -- A stopped run doesn't wait for the users who haven't started.
+    sleepUntil cue at = do
+        now <- getMonotonicTime
+        when (at > now) $ do
+            due <- registerDelay (ceiling ((at - now) * 1e6))
+            atomically $ do
+                isDue <- readTVar due
+                state <- readTVar cue
+                check (isDue || state == Stopped)
+
+-- | The parts 'runForeground' and 'runLoad' share. @vu@ is one virtual user,
+-- given its number; it fills its hole when done. @finish@ gets what the users
+-- left ('Nothing' for one still busy when a stopped run gave up on it), and
+-- returns the result and the status to record.
+foregroundWith
+    :: (IO () -> IO ()) -> ForegroundRun
+    -> (Reporter -> Maybe CaptureCtx -> IO Http.Manager -> TVar RunState -> Int -> MVar u -> IO ())
+    -> ([Maybe u] -> IO (r, Text))
+    -> IO r
+foregroundWith onStart fr vu finish = do
     conn <- initDb
     sock <- controlSocketPath
     inserted <- insertRun conn RunRow
@@ -348,8 +433,7 @@ runForeground onStart fr = do
     newMgr <- Http.managerFactory (riTls (frInputs fr))
     reporter <- newReporterWith (riVerbose (frInputs fr))
     forM_ (zip [0 ..] drawer) $ \(workerId, hole) ->
-        forkIO $ courier reporter (fmap (\(_, capCtx, _) -> capCtx workerId) recording)
-                         newMgr (frInputs fr) (frScript fr) (cue, frDuration fr) hole
+        forkIO $ vu reporter (fmap (\(_, capCtx, _) -> capCtx workerId) recording) newMgr cue workerId hole
     onStart stop
 
     -- Control channel: pause/resume/stop from the dashboard or MCP.
@@ -376,19 +460,16 @@ runForeground onStart fr = do
 
     -- A stopped VU finishes its current iteration; wait briefly for that so
     -- its requests and verdict are recorded, but don't hang on a slow server.
-    allDone <- timeout stopGraceMicros (mapM_ readMVar drawer)
+    _ <- timeout stopGraceMicros (mapM_ readMVar drawer)
     results <- mapM tryReadMVar drawer
-    let failed = or [ b | Just b <- results ]
-        status | failed            = "failed"
-               | allDone == Nothing = "cancelled"
-               | otherwise         = "completed"
+    (result, status) <- finish results
     forM_ recording $ \(rid, _, flushCapture) -> do
         flushCapture
         finished <- finishRun conn rid status
         either (\e -> hPutStrLn stderr ("warning: could not record the run's end: " ++ Text.unpack e))
                pure finished
     closeDb conn
-    pure failed
+    pure result
 
 -- | 'runOnce', recording nothing: no @runs@ row, no captured requests, and
 -- the database isn't opened.
@@ -446,7 +527,8 @@ runOnce record inputs script = case record of
             reporter <- newReporterWith (riVerbose inputs)
             let ctx = CourierCtx { courierName = Nothing, courierCapture = capCtx
                                  , courierFiles = riFiles inputs, courierManager = mgr
-                                 , courierReporter = reporter }
+                                 , courierReporter = reporter
+                                 , courierObserve = const (pure ()) }
             final <- runScriptFinalEnv ctx script (seedEnv inputs)
             pure (HC.responseBody (BEL.storedResponse final))
         case r of

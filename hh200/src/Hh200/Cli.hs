@@ -26,7 +26,7 @@ import           System.Environment (getEnvironment)
 import           System.FilePath (takeDirectory, takeFileName, (</>))
 import           Hh200.Inputs (RunInputs (..), FilePolicy (..), externalVars, parseVarArg)
 import qualified Data.Aeson as Json (encode)
-import           Data.Maybe (fromMaybe)
+import           Data.Maybe (fromMaybe, isJust)
 import           Data.Text (Text, pack)
 import qualified Data.Text as Text
 import qualified Data.Text.IO as TIO
@@ -42,7 +42,8 @@ import qualified Hh200.Database as AppDb
 import           Hh200.LanguageServer (runTcp, runStdio)
 import           Hh200.McpServer (runMcpStdio)
 import           Hh200.Dashboard (startServer)
-import           Hh200.Runner (ForegroundRun (..), defaultRunName, runForeground, runOnce)
+import           Hh200.Runner (ForegroundRun (..), defaultRunName, runForeground, runLoad, runOnce)
+import           Hh200.Verdict (Outcome (..), Verdict (..))
 import qualified Hh200.Http as Http
 
 
@@ -441,8 +442,12 @@ runAnalyze (AnalyzeOptions mSrc _fmt _out) =
 goMode :: Script -> Args -> IO ()
 
 goMode script args = do
+    when (isJust (scriptLoad script) && (nvu args /= 1 || duration args /= 0 || isJust (output args))) $ do
+        hPutStrLn stderr "error: [Load] says how the script runs: it can't be combined with --nvu, --duration or --output"
+        exitWith (ExitFailure 2)
     inputs <- runInputs
     case output args of
+        _ | Just load <- scriptLoad script -> testLoad inputs load
         Just path -> writeBody inputs path
         Nothing | oneOff -> writeBody inputs "-"
                 | otherwise -> testSimple inputs
@@ -501,19 +506,32 @@ goMode script args = do
 
     testSimple :: RunInputs -> IO ()
     testSimple inputs = do
-        failed <- runForeground
-            -- Ctrl+C stops the run; a second Ctrl+C kills the process.
-            (\stop -> void $ installHandler sigINT (CatchOnce stop) Nothing)
-            ForegroundRun
-                { frName = cliRunName args
-                , frScriptPath = scriptPath
-                , frInputs = inputs
-                , frScript = script
-                , frNvu = nvu args
-                , frDuration = duration args
-                }
+        failed <- runForeground stopOnCtrlC (foregroundRun inputs)
         when failed $
             exitWith (ExitFailure 1)
+
+    -- A script with [Load]: the verdict goes to stdout, and to the exit status.
+    testLoad :: RunInputs -> Load -> IO ()
+    testLoad inputs load = do
+        verdict <- runLoad stopOnCtrlC (foregroundRun inputs) load
+        TIO.putStr (vdReport verdict)
+        System.IO.hFlush stdout
+        case vdOutcome verdict of
+            Passed -> pure ()
+            Failed -> exitWith (ExitFailure 1)
+            Inconclusive -> exitWith (ExitFailure 3)
+
+    -- Ctrl+C stops the run; a second Ctrl+C kills the process.
+    stopOnCtrlC stop = void $ installHandler sigINT (CatchOnce stop) Nothing
+
+    foregroundRun inputs = ForegroundRun
+        { frName = cliRunName args
+        , frScriptPath = scriptPath
+        , frInputs = inputs
+        , frScript = script
+        , frNvu = nvu args
+        , frDuration = duration args
+        }
 
 -- | A CLI run is named after its script file; a @--call@ snippet or stdin
 -- gets the default name.

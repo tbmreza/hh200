@@ -47,6 +47,7 @@ library
       Hh200.TokenBucketWorkerPool
       Hh200.Types
       Hh200.Validate
+      Hh200.Verdict
       Hh200.Version
   other-modules:
       L
@@ -141,6 +142,7 @@ test-suite hh200-test
       FetchBodySpec
       ForegroundRunSpec
       InterplaySpec
+      LoadVerdictSpec
       LspSpec
       McpProtocolSpec
       McpResourceSpec

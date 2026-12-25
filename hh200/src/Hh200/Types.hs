@@ -16,6 +16,7 @@ module Hh200.Types
     , TraceEvent (..)
     , Log
     , Script (..)
+    , Load (..), Spec (..), Bound (..), Limit (..)
     , DocIndex (..), emptyDocIndex
     , SrcPos, SrcSpan (..)
     , DiagCode (..), Diagnostic (..), diagCodeText
@@ -158,13 +159,35 @@ type Log = [TraceEvent]
 
 data Script = Script
   { config :: ScriptConfig
+  , scriptLoad :: Maybe Load  -- ^ @[Load]@ and @[Specs]@: a run that ends with a verdict
   , callItems :: [CallItem]
   , index :: DocIndex
   } deriving (Show)
 
+-- | @[Load]@: users who each run the script once, their starts spread evenly
+-- over a time window.
+data Load = Load
+  { loadUsers  :: Int
+  , loadWithin :: Int     -- ^ microseconds; 0 starts everyone at once
+  , loadSpecs  :: [Spec]  -- ^ what the whole run must meet
+  } deriving (Show, Eq)
+
+-- | One line of @[Specs]@, with its text as written.
+data Spec
+  = FailedSpec Text Bound Limit       -- ^ users whose script failed
+  | PercentileSpec Text Int Bound Int -- ^ response times, in microseconds
+  deriving (Show, Eq)
+
+data Bound = AtMost | Below
+  deriving (Show, Eq)
+
+data Limit = Users Int | PercentOfUsers Int
+  deriving (Show, Eq)
+
 mkScript :: [CallItem] -> Script
 mkScript cs = Script
   { config = ScriptConfig { }
+  , scriptLoad = Nothing
   , callItems = cs
   , index = emptyDocIndex
   }

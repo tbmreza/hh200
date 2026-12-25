@@ -58,6 +58,7 @@ library:
   - Hh200.TokenBucketWorkerPool
   - Hh200.Types
   - Hh200.Validate
+  - Hh200.Verdict
   - Hh200.Version
   dependencies:
   - unix
@@ -174,6 +175,7 @@ tests:
     - FetchBodySpec
     - ForegroundRunSpec
     - InterplaySpec
+    - LoadVerdictSpec
     - LspSpec
     - McpProtocolSpec
     - McpResourceSpec

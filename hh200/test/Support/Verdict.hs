@@ -54,7 +54,7 @@ outcomeOf :: RunInputs -> Script -> IO (Outcome, String)
 outcomeOf inputs script = do
     mgr <- Http.newManager (riTls inputs)
     reporter <- newReporter
-    let ctx = CourierCtx { courierName = Just "t", courierCapture = Nothing, courierFiles = riFiles inputs
+    let ctx = CourierCtx { courierObserve = const (pure ()), courierName = Just "t", courierCapture = Nothing, courierFiles = riFiles inputs
                          , courierManager = mgr, courierReporter = reporter }
     classify (runScriptMWith ctx script (seedEnv inputs))
 

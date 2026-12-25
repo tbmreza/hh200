@@ -7,7 +7,7 @@
 
 -- | TokenBucketWorkerPool uses this module to execute Scripts.
 module Hh200.Execution
-  ( runScriptM, runScriptMWith, runScriptFinalEnv, CourierCtx(..), CaptureCtx(..)
+  ( runScriptM, runScriptMWith, runScriptFinalEnv, CourierCtx(..), CaptureCtx(..), Exchange(..)
   , AssertionFailure(..)
 
   , status200
@@ -35,6 +35,7 @@ module Hh200.Execution
   , unboundNames
   , describeHttpException
   , wasReported
+  , localFault
   , plainException
   , Reporter(..)
   , newReporter
@@ -62,6 +63,9 @@ import           Data.Int (Int64)
 import           Data.Bifunctor (second)
 import           Data.Maybe (fromMaybe, isJust, maybeToList)
 import           Data.Time.Clock.POSIX (getPOSIXTime)
+import           Foreign.C.Error (Errno (..), eADDRNOTAVAIL, eMFILE, eNFILE, eNOBUFS, eNOMEM)
+import           GHC.Clock (getMonotonicTime)
+import           GHC.IO.Exception (IOException (ioe_errno))
 import qualified Data.Text.Encoding as TE
 import           Data.Text.Encoding.Error (lenientDecode)
 import qualified Data.ByteString.Lazy as BL
@@ -282,7 +286,15 @@ data CourierCtx = CourierCtx
   , courierFiles   :: FilePolicy  -- ^ where @file,@/@base64-file,@ paths resolve
   , courierManager :: Http.Manager  -- ^ reused across iterations (connection pool)
   , courierReporter :: Reporter  -- ^ shared by every courier of a run
+  , courierObserve :: Exchange -> IO ()  -- ^ told of each request once it is over
   }
+
+-- | When a request left and what came of it, for judging a run.
+data Exchange = Exchange
+  { exLeftAt   :: Double  -- ^ on the monotonic clock, in seconds
+  , exMillis   :: Double
+  , exAnswered :: Bool    -- ^ a whole response came back
+  } deriving (Show, Eq)
 
 -- | The reader environment threaded through 'ProcM': the shared HTTP manager,
 -- optionally the per-run capture sink that persists requests, and where
@@ -292,10 +304,11 @@ data RunCtx = RunCtx
   , rcCapture  :: Maybe CaptureCtx
   , rcFiles    :: FilePolicy
   , rcReporter :: Reporter
+  , rcObserve  :: Exchange -> IO ()
   }
 
 runCtxOf :: CourierCtx -> RunCtx
-runCtxOf ctx = RunCtx (courierManager ctx) (courierCapture ctx) (courierFiles ctx) (courierReporter ctx)
+runCtxOf ctx = RunCtx (courierManager ctx) (courierCapture ctx) (courierFiles ctx) (courierReporter ctx) (courierObserve ctx)
 
 -- | Everything a courier needs to record its requests: a shared queue drained
 -- by a single writer thread, the run id, this worker's id, and a shared
@@ -328,7 +341,7 @@ runScriptM script env = do
     let course :: ProcM CallItem = courseFrom Nothing script
     mgr <- Http.newManager Http.defaultTlsOptions
     reporter <- newReporter
-    _undefined <- Tf.runRWST (runMaybeT course) (RunCtx mgr Nothing defaultFilePolicy reporter) env
+    _undefined <- Tf.runRWST (runMaybeT course) (RunCtx mgr Nothing defaultFilePolicy reporter (const (pure ()))) env
     pure ()
 
 specCapturesOrMt :: CallItem -> RhsDict
@@ -536,6 +549,7 @@ courseFrom mcc x = do
             (map (rawHeader . redactHeader) (HC.requestHeaders reqOrThrow))
         eitherResp <- liftIO $ do
             t0 <- getPOSIXTime
+            leftAt <- getMonotonicTime
             let squares = rqSquares (ciRequestSpec ci)
                 late = throwIO (HCE.HttpExceptionRequest reqOrThrow HCE.ResponseTimeout)
                 whole = (\resp -> (resp, Nothing)) <$> Http.httpLbs reqOrThrow (rcManager ctx)
@@ -546,6 +560,9 @@ courseFrom mcc x = do
                     maybe late (pure . second (eventsProblem wanted limit)) =<<
                         readEvents wanted (fromMaybe defaultEventsLimit limit) reqOrThrow (rcManager ctx)
             t1 <- getPOSIXTime
+            doneAt <- getMonotonicTime
+            rcObserve ctx Exchange { exLeftAt = leftAt, exMillis = (doneAt - leftAt) * 1000
+                                   , exAnswered = either (const False) (const True) r }
             capture ctx reqOrThrow (fst <$> r) (realToFrac ((t1 - t0) * 1000) :: Double)
             pure r
         case eitherResp of
@@ -834,6 +851,30 @@ newReporterWith verbose = do
 -- timeout, bad URL, ...), for the user rather than for a debugger.
 describeHttpException :: Http.HttpException -> Text
 describeHttpException = Text.pack . describeHttpExceptionString
+
+-- | Why a script stopped, when that says nothing about the target: this
+-- machine ran out of something, or the request couldn't be made at all.
+-- 'Nothing' for a failed check or a missing answer.
+localFault :: SomeException -> Maybe Text
+localFault e
+    | Just (AssertionFailure _) <- fromException e = Nothing
+    | Just (HCE.HttpExceptionRequest _ content) <- fromException e = case content of
+        HCE.ConnectionFailure inner -> exhausted inner
+        HCE.InternalException inner -> exhausted inner
+        _ -> Nothing
+    | Just (HCE.InvalidUrlException _ _) <- fromException e = Just "the URL isn't valid"
+    | Just (ScriptInputError msg) <- fromException e = Just msg
+    | otherwise = Just (plainException e)
+  where
+    exhausted inner = do
+        code <- ioe_errno =<< fromException inner
+        lookup code
+            [ (n, why) | (Errno n, why) <-
+                [ (eMFILE, "too many open files (raise the limit with ulimit -n)")
+                , (eNFILE, "this machine has too many open files")
+                , (eADDRNOTAVAIL, "this machine ran out of ports")
+                , (eNOBUFS, "this machine ran out of network buffers")
+                , (eNOMEM, "this machine ran out of memory") ] ]
 
 describeHttpExceptionString :: Http.HttpException -> String
 describeHttpExceptionString (HCE.InvalidUrlException url reason) =

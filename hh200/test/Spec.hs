@@ -5,6 +5,7 @@ import           Test.Tasty
 import           Test.Tasty.Runners (NumThreads (..))
 
 import qualified CliSpec
+import qualified LoadVerdictSpec
 import qualified LspSpec
 import qualified ScannerSpec
 import qualified ReportSpec
@@ -37,6 +38,7 @@ import qualified WireSpec
 main :: IO ()
 main = defaultMain $ localOption (NumThreads 1) $ testGroup "Hh200 Tests"
   [ CliSpec.spec
+  , LoadVerdictSpec.spec
   , LspSpec.spec
   , ScannerSpec.spec
   , VerdictSpec.spec

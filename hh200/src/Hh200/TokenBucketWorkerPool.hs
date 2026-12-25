@@ -15,6 +15,7 @@ module Hh200.TokenBucketWorkerPool
   , RateLimiterStats(..)
   , getStats
   , courier
+  , courierWith
   , RunState(..)
   , summarizeSends
   ) where
@@ -24,11 +25,11 @@ import           Control.Concurrent (MVar, putMVar, threadDelay)
 import           Control.Concurrent.Async (async, cancel, Async)
 import           Control.Concurrent.STM (TVar, STM, atomically, newTVar, readTVar, writeTVar, check, modifyTVar', retry)
 import           Control.Exception (bracket, try, SomeException)
-import           Control.Monad (forever, unless)
+import           Control.Monad (forever)
 
 import           Hh200.Types
-import           Hh200.Database (RunHealth)
-import           Hh200.Execution (runScriptMWith, plainException, wasReported, CourierCtx(..), CaptureCtx, Reporter (..))
+import           Hh200.Database (RunHealth (..))
+import           Hh200.Execution (runScriptMWith, plainException, wasReported, CourierCtx(..), CaptureCtx, Exchange, Reporter (..))
 import           Hh200.Inputs (RunInputs (..), seedEnv)
 import qualified Hh200.Http as Http
 
@@ -41,14 +42,19 @@ data RunState = Running | Paused | Stopped
 -- one factory across a run's couriers). Puts 'True' in @done@ if the script
 -- failed. Every courier of a run shares one @reporter@.
 courier :: Reporter -> Maybe CaptureCtx -> IO Http.Manager -> RunInputs -> Script -> (TVar RunState, Int) -> MVar Bool -> IO ()
-courier    reporter    mCapture          newMgr             inputs       script    (cue, dur)              done = do
-    r <- try (newMgr >>= loop) :: IO (Either SomeException ())
-    failed <- case r of
-        Left e -> do
-            unless (wasReported e) $ reportError reporter ("error: " <> plainException e)
-            pure True
-        Right _ -> pure False
-    putMVar done failed
+courier    reporter    mCapture          newMgr             inputs       script    cueDur                  done =
+    courierWith (const (pure ())) reporter mCapture newMgr inputs script cueDur
+        >>= putMVar done . either (const True) (const False)
+
+-- | 'courier', returning what ended a failed script, and telling the first
+-- argument of every request.
+courierWith :: (Exchange -> IO ()) -> Reporter -> Maybe CaptureCtx -> IO Http.Manager -> RunInputs -> Script -> (TVar RunState, Int) -> IO (Either SomeException ())
+courierWith observe reporter mCapture newMgr inputs script (cue, dur) = do
+    r <- try (newMgr >>= loop)
+    case r of
+        Left e | not (wasReported e) -> reportError reporter ("error: " <> plainException e)
+        _ -> pure ()
+    pure r
     where
 
     loop mgr = do
@@ -63,7 +69,7 @@ courier    reporter    mCapture          newMgr             inputs       script 
                         _ -> pure ()
                 loop mgr
             Running -> do
-                let courierCtx = CourierCtx { courierName = Just "hh200a", courierCapture = mCapture, courierFiles = riFiles inputs, courierManager = mgr, courierReporter = reporter }  -- ??: freshCourierName
+                let courierCtx = CourierCtx { courierName = Just "hh200a", courierCapture = mCapture, courierFiles = riFiles inputs, courierManager = mgr, courierReporter = reporter, courierObserve = observe }  -- ??: freshCourierName
                 -- Each iteration starts from the external variables only.
                 (runScriptMWith courierCtx) script (seedEnv inputs)
                 threadDelay 4000
@@ -142,7 +148,11 @@ getStats rl = do
 -- | Judge a generator by its sends, each an (intended, actual) time in
 -- milliseconds. Suspect when any send left later than the tolerance (also in
 -- milliseconds); a send that left early has no lag.
---
--- Stub: not implemented. Pinned by @InterplaySpec@.
 summarizeSends :: Double -> [(Double, Double)] -> RunHealth
-summarizeSends = undefined
+summarizeSends tolerance sends = RunHealth
+    { healthSent = length sends
+    , healthMaxLagMs = latest
+    , healthSuspect = latest > tolerance
+    }
+  where
+    latest = maximum (0 : [ actual - intended | (intended, actual) <- sends ])

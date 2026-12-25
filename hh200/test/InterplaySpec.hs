@@ -58,6 +58,9 @@ spec = testGroup "Interplay"
       , testStalledSseConsumer
       , testSignalsInOrder
       , testIdleClientDoesNotBlock
+      , testSendsOnTime
+      , testSendsLate
+      , testSendsEarly
       ]
   , testGroup "not implemented yet"
       [ testGroup "finding the dashboard"
@@ -76,11 +79,7 @@ spec = testGroup "Interplay"
           , testSessionEndStopsOwnRun
           ]
       , testGroup "generator self-report"
-          [ testSendsOnTime
-          , testSendsLate
-          , testSendsEarly
-          , testHealthyRunNotSuspect
-          ]
+          [ testHealthyRunNotSuspect ]
       , testSseCarriesRun
       ]
   , testGroup "pending"
@@ -416,7 +415,7 @@ testSessionEndStopsOwnRun = testCase "when the agent's session ends its run stop
         void (apiGet st "/api/runs")
 
 --------------------------------------------------------------------------------
--- Not implemented yet: generator self-report
+-- Generator self-report (kept with a run: not implemented yet)
 --------------------------------------------------------------------------------
 
 testSendsOnTime :: TestTree

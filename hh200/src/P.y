@@ -14,6 +14,7 @@ import qualified BEL
 import           Hh200.Asserts (checkAssert)
 import           Hh200.Template (valueParts)
 import           Hh200.Types
+import           Hh200.Verdict (parseSpec, parseWithin, withFailedSpec)
 import           L (Token (..))
 
 }
@@ -44,6 +45,10 @@ import           L (Token (..))
     "then"      { KW_THEN _ }
     "HTTP"      { KW_HTTP _ }
 
+    "Load"              { KW_LOAD _ }
+    "Specs"             { KW_SPECS _ }
+    spec                { SPEC _ _ }
+
     "Configs"           { KW_CONFIGS _ }
     "Query"             { KW_QUERY _ }
     "FormParams"        { KW_FORM _ }
@@ -73,7 +78,21 @@ import           L (Token (..))
 
 
 script :: { Script }
-script : crlf call_items {% checkItemNames $2 `thenE` \cis -> returnE (Script { config = defaultScriptConfig, callItems = cis, index = emptyDocIndex }) }
+script : crlf opt_load call_items {% checkItemNames $3 `thenE` \cis -> returnE (Script { config = defaultScriptConfig, scriptLoad = $2, callItems = cis, index = emptyDocIndex }) }
+
+-- How many users arrive, and what the whole run must meet. 'Hh200.Scanner'
+-- has already refused, at their own positions, entries that mean nothing.
+opt_load :: { Maybe Load }
+opt_load : {- empty -} { Nothing }
+         | "[" "Load" "]" crlf bindings opt_specs {% mkLoad $2 $5 $6 `thenE` \l -> returnE (Just l) }
+
+opt_specs :: { [Token] }
+opt_specs : {- empty -} { [] }
+          | "[" "Specs" "]" crlf spec_lines { $5 }
+
+spec_lines :: { [Token] }
+spec_lines : spec crlf            { [$1] }
+           | spec_lines spec crlf { $1 ++ [$2] }
 
 call_items :: { [(CallItem, Maybe NameClause)] }
 call_items : call_item crlf            { [$1] }
@@ -225,6 +244,18 @@ checkItemNames = go []
     quote t = "\"" <> Text.pack (nameOf t) <> "\""
     nameError t msg = refuse t msg
         "each name is used once, and an item can only depend on items above it"
+
+mkLoad :: Token -> [(String, String)] -> [Token] -> E Load
+mkLoad at entries specToks = case (setting "users" >>= parseCount, maybe (Just 0) parseWithin (setting "within")) of
+    (Just users, Just within) -> do
+        specs <- mapM checkSpec specToks
+        returnE Load { loadUsers = users, loadWithin = within, loadSpecs = withFailedSpec specs }
+    _ -> refuse at "[Load] needs a number of users" "write users: 1200, and within: 10s below it"
+  where
+    setting name = lookup name [ (k, Text.pack (trimQuotes v)) | (k, v) <- entries ]
+    checkSpec t = case t of
+        SPEC _ s -> either (\(msg, hint) -> refuse t msg hint) returnE (parseSpec (Text.pack s))
+        _ -> refuse t "expected a spec" "write failed == 0 or p95 <= 1s"
 
 -- | Refuse an assert line BEL would quietly misread, at its position.
 checkAsserts :: [Token] -> E [Text.Text]
