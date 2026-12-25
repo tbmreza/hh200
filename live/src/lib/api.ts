@@ -46,6 +46,22 @@ export async function getQuestion(
 	);
 }
 
+// Write an `agreed:` line below a line of the document, or delete the one it
+// has. `source` is the document as it was shown: the server refuses if the file
+// has changed since.
+export async function setAgreed(
+	request: { path: string; source: string; line: string; agreed: boolean },
+	fetchImpl: FetchLike = fetch
+): Promise<QuestionDetail> {
+	return asJson<QuestionDetail>(
+		await fetchImpl('/api/question/agree', {
+			method: 'POST',
+			headers: { 'Content-Type': 'application/json' },
+			body: JSON.stringify(request),
+		})
+	);
+}
+
 export async function getLiveRun(fetchImpl: FetchLike = fetch): Promise<LiveRun> {
 	const res = await fetchImpl('/api/runs/live');
 	return asJson<LiveRun>(res);

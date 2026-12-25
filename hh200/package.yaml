@@ -158,6 +158,8 @@ tests:
     - scotty
     - sqlite-simple
     - stm
+    - time
+    - unix
     - vector
     - wai
     - warp

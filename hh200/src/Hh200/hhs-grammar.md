@@ -106,7 +106,8 @@ An `agreed` line records that someone accepted the line above it, `users`,
 `within` or a spec: `agreed: 10s by Dana at 2026-12-25 08:36:14 +07:00`. It
 repeats the value, so that when the line changes, the report says that the new
 value isn't agreed. The name, the time of day and the offset may be left out.
-Agreements never change the verdict.
+The dashboard writes these lines too, without a name, when you tick a line as
+agreed, and deletes them when you untick it. Agreements never change the verdict.
 
 `--nvu`, `--duration` and `--output` can't be combined with `[Load]`. Neither can
 other numbers in the dashboard's New run form: use 1 user, no duration and no

@@ -7,10 +7,12 @@
 		reading,
 		selected = null,
 		onselect,
+		onhover,
 	}: {
 		reading: Reading;
 		selected?: AskedPart | null;
 		onselect?: (part: AskedPart) => void;
+		onhover?: (part: AskedPart | null) => void; // null when the pointer leaves
 	} = $props();
 </script>
 
@@ -24,7 +26,8 @@
 						type="button"
 						class="phrase {tag.tone}"
 						aria-pressed={selected === part}
-						onmouseenter={() => onselect(part)}
+						onmouseenter={() => onhover?.(part)}
+						onmouseleave={() => onhover?.(null)}
 						onfocus={() => onselect(part)}
 						onclick={() => onselect(part)}
 					>

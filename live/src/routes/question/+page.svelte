@@ -1,10 +1,10 @@
 <script lang="ts">
-	import { getQuestion, sendSignal, startRun } from '$lib/api';
+	import { getQuestion, sendSignal, setAgreed, startRun } from '$lib/api';
 	import AnswerCard from '$lib/components/AnswerCard.svelte';
 	import AskedQuote from '$lib/components/AskedQuote.svelte';
 	import LineDetails from '$lib/components/LineDetails.svelte';
 	import { inWords, linesFor, overdue, phraseTag, readiness, summarize } from '$lib/questions';
-	import type { AskedPart, QuestionDetail } from '$lib/types';
+	import type { AskedPart, Line, QuestionDetail } from '$lib/types';
 
 	let { data }: { data: { path: string; question: QuestionDetail } } = $props();
 
@@ -32,22 +32,41 @@
 		if (quote >= 0) chosen = { quote, part: q.asked[quote]!.indexOf(part) };
 	}
 
+	// Hovering counts after a moment, so that the pointer can cross a phrase on
+	// its way to the checkbox without changing what the checkbox is about.
+	let hovering: ReturnType<typeof setTimeout> | undefined;
+	function hover(show: (() => void) | null) {
+		clearTimeout(hovering);
+		if (show) hovering = setTimeout(show, 150);
+	}
+
+	// Goes up with each action, so that a read that began before one is dropped.
+	let turn = 0;
 	let busy = $state(false);
 	let failure = $state<string | null>(null);
 
 	async function act(action: () => Promise<unknown>) {
+		if (busy) return;
 		busy = true;
 		failure = null;
+		turn++;
 		try {
 			await action();
-			fresh = await getQuestion(data.path);
 		} catch (e) {
 			failure = e instanceof Error ? e.message : String(e);
+		}
+		try {
+			fresh = await getQuestion(data.path);
+		} catch {
+			lost = true;
 		} finally {
+			turn++;
 			busy = false;
 		}
 	}
 
+	const agree = (line: Line, agreed: boolean) =>
+		act(() => setAgreed({ path: q.path, source: q.source, line: line.text, agreed }));
 	const run = () => act(() => startRun({ name: '', script: q.path, nvu: 1, duration: 0, rampUp: 0 }));
 
 	// Follow the run, and the file as it is saved in an editor.
@@ -59,7 +78,9 @@
 		const tick = async () => {
 			if (document.visibilityState === 'visible') {
 				try {
-					fresh = await getQuestion(data.path);
+					const began = turn;
+					const read = await getQuestion(data.path);
+					if (began === turn && !busy) fresh = read;
 					lost = false;
 				} catch {
 					lost = true;
@@ -99,7 +120,7 @@
 	<pre class="failure" role="alert">{q.error}</pre>
 {:else}
 	{#if q.asked.length > 0}
-		<AskedQuote reading={q} selected={selectedPart} onselect={select} />
+		<AskedQuote reading={q} selected={selectedPart} onselect={select} onhover={(part) => hover(part && (() => select(part)))} />
 	{:else if q.lines.length > 0}
 		<p class="path">
 			Nobody’s words are linked to this test yet. Quote them, and link each phrase to a line:
@@ -117,7 +138,8 @@
 					type="button"
 					class:agreed={line.agreement?.covers}
 					aria-pressed={selectedLine === line}
-					onmouseenter={() => (chosen = { line: line.name })}
+					onmouseenter={() => hover(() => (chosen = { line: line.name }))}
+					onmouseleave={() => hover(null)}
 					onfocus={() => (chosen = { line: line.name })}
 					onclick={() => (chosen = { line: line.name })}>{inWords(line)}</button
 				>
@@ -126,8 +148,10 @@
 	{/if}
 
 	{#if selectedLine || selectedPart}
-		<section class="card details" aria-live="polite">
+		<section class="card details">
 			<LineDetails
+				{busy}
+				onagree={agree}
 				words={selectedPart?.text ?? null}
 				lines={selectedLine ? [selectedLine] : selectedPart ? linesFor(selectedPart, q.lines) : []}
 			/>
@@ -150,7 +174,7 @@
 {#if finished}
 	<h2>Latest answer</h2>
 	{#if !finished.sameScript}
-		<p class="path">The document has changed since this run, so the answer is about how it was then.</p>
+		<p class="path">The document has changed since this run, so the answer is about how it was then. An agreement counts from the next run.</p>
 	{/if}
 	<AnswerCard answer={finished} />
 

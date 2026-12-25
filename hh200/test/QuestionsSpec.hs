@@ -1,23 +1,27 @@
 {-# LANGUAGE OverloadedStrings #-}
 
 -- | The dashboard's questions: every @.hhs.md@ document under the script root,
--- how its test differs from the words, and the answers of its runs, whether
--- they were started from the dashboard or the command line.
+-- how its test differs from the words, who agreed to that, and the answers of its
+-- runs, whether they were started from the dashboard or the command line.
 module QuestionsSpec (spec) where
 
-import           Data.Aeson (Value (..), decode)
+import           Data.Aeson (Value (..), decode, encode, object, (.=))
 import qualified Data.Aeson.Key as K
 import qualified Data.Aeson.KeyMap as KM
+import qualified Data.ByteString as BS
 import qualified Data.ByteString.Lazy as BL
 import           Data.Foldable (toList)
 import           Data.Text (Text)
 import qualified Data.Text as T
+import qualified Data.Text.Encoding as TE
 import qualified Data.Text.IO as TIO
+import           Data.Time (defaultTimeLocale, diffUTCTime, getCurrentTime, parseTimeM, zonedTimeToUTC)
 import qualified Network.HTTP.Client as HC
 import           Network.HTTP.Types.Status (statusCode)
 import           Network.Wai.Handler.Warp (testWithApplication)
-import           System.Directory (createDirectoryIfMissing, withCurrentDirectory)
+import           System.Directory (createDirectoryIfMissing, listDirectory, withCurrentDirectory)
 import           System.FilePath (takeDirectory, (</>))
+import           System.Posix.Files (fileMode, getFileStatus, setFileMode)
 import           Test.Tasty
 import           Test.Tasty.HUnit
 import qualified Web.Scotty as S
@@ -80,6 +84,44 @@ spec = testGroup "Questions"
                 (_, run) <- get "/api/runs/1"
                 (run ! "verdict" ! "outcome", run ! "requestCount", length (items (run ! "requests"))) @?= ("passed", Number 2, 2)
 
+    , testCase "ticking writes the value and the time below the line, unticking deletes it, and the rest stays as it was" $ do
+        let crlf = T.replace "\n" "\r\n" (asking 1 <> "\n```\nwithin: 100ms\n```\n  caf\233, no newline at the end")
+        withRoot [("a.hhs.md", crlf)] $ \root _ -> do
+            let file = root </> "a.hhs.md"
+                tick line agreed = agreeing root "a.hhs.md" line agreed =<< readUtf8 file
+            setFileMode file 0o640
+            (status, q) <- tick "within: 100ms" False
+            (status, [ l ! "agreement" | l <- items (q ! "lines"), l ! "name" == "within" ]) @?= (200, [Null])
+            let unticked = T.replace "agreed: 100ms by Dana at 2026-12-25\r\n" "" crlf
+            readUtf8 file >>= (@?= unticked)
+
+            (_, again) <- tick "within: 100ms" True
+            [at] <- pure [ at | l <- items (again ! "lines"), l ! "name" == "within", String at <- [l ! "agreement" ! "at"] ]
+            readUtf8 file >>= (@?= T.replace "within: 100ms\r\n[Specs]" ("within: 100ms\r\nagreed: 100ms at " <> at <> "\r\n[Specs]") unticked)
+            written <- zonedTimeToUTC <$> parseTimeM False defaultTimeLocale "%Y-%m-%d %H:%M %Ez" (T.unpack at)
+            now <- getCurrentTime
+            assertBool (T.unpack at) (abs (diffUTCTime now written) < 120)
+
+            -- Dana agreed to 1s, which isn't the value any more: replaced.
+            (_, replaced) <- tick "p95 <= 5s" True
+            [ (l ! "agreement" ! "value", l ! "agreement" ! "by", l ! "agreement" ! "covers") | l <- items (replaced ! "lines"), l ! "name" == "p95" ]
+                @?= [("5s", Null, Bool True)]
+            T.count "agreed:" <$> readUtf8 file >>= (@?= 2)
+            permissions <- (`mod` 0o1000) . fileMode <$> getFileStatus file
+            permissions @?= 0o640
+            listDirectory root >>= (@?= ["a.hhs.md"])
+
+    , testCase "a tick writes nothing when the document has changed, has no such line, or isn't one" $
+        withRoot [("in/a.hhs.md", asking 1), ("out.hhs.md", asking 1), ("in/b.hhs", asking 1)] $ \root _ -> do
+            let refusal path line seen = (\(status, e) -> (status, e ! "error" /= Null)) <$> agreeing (root </> "in") path line True seen
+            refused <- sequence
+                [ refusal "a.hhs.md" "within: 200ms" (T.replace "100ms" "200ms" (asking 1))
+                , refusal "a.hhs.md" "within: 200ms" (asking 1)
+                , refusal "../out.hhs.md" "within: 100ms" (asking 1)
+                , refusal "b.hhs" "within: 100ms" (asking 1) ]
+            refused @?= [(409, True), (422, True), (404, True), (404, True)]
+            mapM (readUtf8 . (root </>)) ["in/a.hhs.md", "out.hhs.md", "in/b.hhs"] >>= (@?= replicate 3 (asking 1))
+
     , testCase "another load than the document's is refused" $
         withRoot [("a.hhs.md", asking 1)] $ \root get -> do
             planned <- post root "/api/run/plan" "a.hhs.md" 5
@@ -106,6 +148,16 @@ withRoot files act = withTestDb False $ withSocketPath $ \_ -> withTempDir $ \ro
     mapM_ (\(name, content) -> createDirectoryIfMissing True (takeDirectory (root </> name)) >> TIO.writeFile (root </> name) content) files
     withEnvVar "HH200_SCRIPT_ROOT" root $ withDashboard False $ \mgr port ->
         act root (\path -> (\r -> (statusCode (HC.responseStatus r), json (HC.responseBody r))) <$> getLbs mgr port path)
+
+-- | Tick or untick a line, having seen this text.
+agreeing :: FilePath -> FilePath -> Text -> Bool -> Text -> IO (Int, Value)
+agreeing root path line agreed seen = withEnvVar "HH200_SCRIPT_ROOT" root $ withDashboard False $ \mgr port -> do
+    r <- postLbs mgr port "/api/question/agree" (encode (object ["path" .= path, "source" .= seen, "line" .= line, "agreed" .= agreed]))
+    pure (statusCode (HC.responseStatus r), json (HC.responseBody r))
+
+-- | The file's exact text: 'TIO.readFile' depends on the locale.
+readUtf8 :: FilePath -> IO Text
+readUtf8 = fmap TE.decodeUtf8 . BS.readFile
 
 post :: FilePath -> String -> FilePath -> Int -> IO Value
 post root path script users = withEnvVar "HH200_SCRIPT_ROOT" root $ withDashboard False $ \mgr port ->

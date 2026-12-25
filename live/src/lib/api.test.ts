@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import type { Run, RunDetail, RunPlan } from '$lib/types';
-import { listRuns, getRun, sendSignal, planRun, startRun } from './api';
+import { listRuns, getRun, sendSignal, setAgreed, planRun, startRun } from './api';
 
 function jsonFetch(body: unknown): typeof fetch {
 	return (async () => new Response(JSON.stringify(body))) as unknown as typeof fetch;
@@ -28,6 +28,17 @@ describe('api', () => {
 		const detail: RunDetail = { run, requests: [], verdict: null, question: null, requestCount: 0, sameScript: true, script: null };
 		const result = await getRun(1, jsonFetch(detail));
 		expect(result).toEqual(detail);
+	});
+
+	test('setAgreed sends the document as it was shown, and passes on why it was refused', async () => {
+		const request = { path: 'a.hhs.md', source: '# A', line: 'within: 10s', agreed: true };
+		let sent: unknown;
+		const refusing = async (_: unknown, init?: RequestInit) => {
+			sent = JSON.parse(String(init?.body));
+			return new Response(JSON.stringify({ error: 'the document has changed' }), { status: 409 });
+		};
+		expect(setAgreed(request, refusing as never)).rejects.toThrow('the document has changed');
+		expect(sent).toEqual(request);
 	});
 
 	test('sendSignal posts the raw signal body', async () => {

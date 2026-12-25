@@ -23,18 +23,18 @@ import           Control.Exception (try, IOException)
 import qualified Data.ByteString.Lazy.Char8 as L8
 import           Data.Bifunctor (first)
 import           Data.Char (toLower)
-import           Data.List (isPrefixOf)
+import           Data.List (find, isPrefixOf)
 import           Data.Text (Text)
 import qualified Data.Text as Text
 import qualified Data.Text.Encoding as TE
-import           Data.Maybe (isJust)
+import           Data.Maybe (isJust, listToMaybe)
 import           Data.Text.Encoding.Error (lenientDecode)
 
 import Hh200.Types (Agreement (..), DiagCode (..), Load (..), Phrase (..), quPhrases, Script(..), HostInfo(..), Snippet(..), defaultHostInfo, SrcPos, SrcSpan(..), DocIndex(..), Diagnostic(..), parseCount, parseDuration, trimQuotes)
 import           L ( AlexPosn (..), LexError (..), Token (..)
                   , alexScanTokens, getPos, lexErrorMsg )
 import           P (ParseFailure (..), parse, stripRhs)
-import           Hh200.Agreement (Setting (..), agreesWith, parseAgreement, settingName, loadSettings)
+import           Hh200.Agreement (Setting (..), agreesWith, loadSettings, parseAgreement, settingKey, settingName, settingText, settingValue)
 import           Hh200.Document (Document (..), Quote (..), isDocument, readDocument)
 import           Hh200.Verdict (parseSpec, parseWithin, specText)
 import           Hh200.Diagnose (diagnoseLexError, diagnoseParseFailure, isBody, isHttp, renderDiagnostic, sectionName)
@@ -97,6 +97,43 @@ parseNamed name src
         Right doc -> (>>= withQuestions (docQuotes doc)) <$> parseWithDiagnostics (docScript doc)
     | otherwise = parseWithDiagnostics src
 
+-- | A document with this line of @[Load]@ or @[Specs]@ agreed to at this time,
+-- or with its agreement removed. The line is given as 'rdText' has it. Only
+-- the @agreed@ line changes: anything else is refused.
+withAgreement :: Text -> Text -> Maybe Text -> Text -> IO (Either Text Text)
+withAgreement name wanted agreedAt src = do
+    before <- parseNamed name src
+    case before of
+        Right old | Just load <- scriptLoad old, Just new <- edited load -> do
+            after <- parseNamed name new
+            pure $ case after of
+                Right script | scriptAsked script == scriptAsked old, scriptLoad script == Just (expected load) -> Right new
+                _ -> refused
+        _ -> pure refused
+  where
+    refused = Left ("can't change the agreement to \"" <> wanted <> "\" here: edit the document by hand")
+    target load = find ((== wanted) . settingText) (loadSettings load)
+    agreement s at = Agreement { agValue = settingValue s, agBy = Nothing, agAt = at }
+
+    edited load = do
+        s <- target load
+        doc <- either (const Nothing) Just (readDocument src)
+        tokens <- either (const Nothing) Just (scanSafe (Text.unpack (docScript doc)))
+        ls <- either (const Nothing) Just (settingLines tokens)
+        l <- listToMaybe [ l | l <- ls, slKey l == settingKey s ]
+        let numbered = [ (n, t) | (n, t) <- zip [1 ..] (Text.splitOn "\n" src), Just n /= (fst <$> slAgreed l) ]
+            line t at = Text.takeWhile (`elem` (" \t" :: String)) t <> "agreed: " <> agValue (agreement s at) <> " at " <> at
+                <> (if "\r" `Text.isSuffixOf` t then "\r" else "")
+        Just (Text.intercalate "\n" (concat [ t : [ line t at | n == slLine l, Just at <- [agreedAt] ] | (n, t) <- numbered ]))
+
+    expected load = case target load of
+        Nothing -> load
+        Just s -> load { loadAgreed = concat
+            [ case agreedAt of
+                Just at | key == settingKey s -> [(key, agreement s at)]
+                _ -> [ (key, a) | key /= settingKey s, Just a <- [lookup key (loadAgreed load)] ]
+            | key <- map settingKey (loadSettings load) ] }
+
 -- | Put a document's questions in its script, if they link to lines it has.
 withQuestions :: [Quote] -> Script -> Either [Diagnostic] Script
 withQuestions quotes script = case [ (at, name) | q <- quotes, (p, at) <- zip (quPhrases (quQuestion q)) (quSpans q)
@@ -121,7 +158,7 @@ parseTokens tokens = do
         Right s -> case configProblem tokens <|> clashingParts tokens of
             Just e -> Left e
             Nothing -> do
-                agreed <- agreements tokens
+                agreed <- (\ls -> [ (slKey l, a) | l <- ls, Just (_, a) <- [slAgreed l] ]) <$> settingLines tokens
                 Right (s { index = buildIndex tokens, scriptLoad = (\l -> l { loadAgreed = agreed }) <$> scriptLoad s })
 
 -- | A section given twice in one item, or two parts that would each be the
@@ -198,34 +235,55 @@ valueStart t v = case t of
         in IDENTIFIER (AlexPn (o + k) l (c + k)) (drop k s)
     _ -> t
 
--- | The @agreed@ lines of @[Load]@ and @[Specs]@, by the line above each, or
--- the first that isn't an agreement to that line. 'loadProblem' has checked
--- the other lines.
-agreements :: [Token] -> Either ParseFailure [(Text, Agreement)]
-agreements = go Nothing
+-- | A line of @[Load]@ or @[Specs]@, and the @agreed@ line below it.
+data SettingLine = SettingLine
+    { slKey     :: Text  -- ^ as in 'loadAgreed'
+    , slLine    :: Int
+    , slAgreed  :: Maybe (Int, Agreement)
+    }
+
+-- | The lines of @[Load]@ and @[Specs]@ with their agreements, or the first
+-- that isn't an agreement to the line above it. 'loadProblem' has checked the
+-- other lines.
+settingLines :: [Token] -> Either ParseFailure [SettingLine]
+settingLines = go
   where
-    go above ts = case ts of
-        LN _ : more -> go above more
-        LIST_OPN _ : KW_LOAD _ : LIST_CLS _ : more -> go Nothing more
-        LIST_OPN _ : KW_SPECS _ : LIST_CLS _ : more -> go Nothing more
-        SPEC _ s : more -> go (either (const Nothing) (\spec -> Just (specText spec, Meets spec)) (parseSpec (Text.pack s))) more
-        name@(IDENTIFIER _ "agreed") : value : more | Just v <- Text.pack <$> valueOf value -> do
-            (key, setting) <- maybe (Left (Refused name "this isn't below a line it could be about"
-                "write it once, right below the users, within or spec line that was agreed to")) Right above
-            let at = valueStart value (Text.unpack v)
-            agreement <- maybe (Left (Refused at "not an agreement"
-                "write agreed: 10s by Dana at 2026-12-25 08:36, with the value, who agreed (may be left out) and when")) Right (parseAgreement v)
-            case agreesWith setting (agValue agreement) of
-                Nothing -> Left (Refused at ("\"" <> agValue agreement <> "\" can't be a value of the line above")
-                    ("repeat the value that was agreed to, as in " <> example setting))
-                Just _ -> ((key, agreement) :) <$> go Nothing more
-        IDENTIFIER _ s : value : more | Just v <- Text.pack <$> valueOf value ->
-            go (((,) (Text.pack s)) <$> (if s == "users" then UsersAre <$> parseCount v else Within <$> parseWithin v)) more
+    go ts = case ts of
+        LN _ : more -> go more
+        LIST_OPN _ : KW_LOAD _ : LIST_CLS _ : more -> go more
+        LIST_OPN _ : KW_SPECS _ : LIST_CLS _ : more -> go more
+        t@(SPEC _ s) : more -> case parseSpec (Text.pack s) of
+            Right spec -> setting (lineOf t) (specText spec) (Meets spec) more
+            Left _ -> go more
+        name@(IDENTIFIER _ "agreed") : value : _ | Just _ <- valueOf value ->
+            Left (Refused name "this isn't below a line it could be about"
+                "write it once, right below the users, within or spec line that was agreed to")
+        t@(IDENTIFIER _ s) : value : more | Just v <- Text.pack <$> valueOf value ->
+            maybe (go more) (\is -> setting (lineOf t) (Text.pack s) is more)
+                (if s == "users" then UsersAre <$> parseCount v else Within <$> parseWithin v)
         _ -> Right []
-    example setting = "agreed: " <> (case setting of
+
+    setting line key is ts = case dropWhile isNewline ts of
+        name@(IDENTIFIER _ "agreed") : value : more | Just v <- Text.pack <$> valueOf value -> do
+            agreement <- agreementTo is value v
+            (SettingLine key line (Just (lineOf name, agreement)) :) <$> go more
+        _ -> (SettingLine key line Nothing :) <$> go ts
+
+    agreementTo is value v = do
+        let at = valueStart value (Text.unpack v)
+        agreement <- maybe (Left (Refused at "not an agreement"
+            "write agreed: 10s by Dana at 2026-12-25 08:36, with the value, who agreed (may be left out) and when")) Right (parseAgreement v)
+        case agreesWith is (agValue agreement) of
+            Nothing -> Left (Refused at ("\"" <> agValue agreement <> "\" can't be a value of the line above")
+                ("repeat the value that was agreed to, as in " <> example is))
+            Just _ -> Right agreement
+
+    lineOf t = let AlexPn _ l _ = getPos t in l
+    isNewline t = case t of { LN _ -> True; _ -> False }
+    example is = "agreed: " <> (case is of
         UsersAre _ -> "1200"
         Within _ -> "10s"
-        Meets _ | settingName setting == "failed" -> "1%"
+        Meets _ | settingName is == "failed" -> "1%"
                 | otherwise -> "500ms") <> " by Dana at 2026-12-25"
 
 -- | What is wrong with the script's @[Load]@ and @[Specs]@. They come first,

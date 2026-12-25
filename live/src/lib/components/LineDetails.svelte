@@ -1,8 +1,25 @@
 <script lang="ts">
 	import type { Line } from '$lib/types';
-	import { consequences, differenceLabel, inWords, lineTone } from '$lib/questions';
+	import { consequences, differenceLabel, inWords, isAgreed, lineTone } from '$lib/questions';
 
-	let { words, lines }: { words: string | null; lines: Line[] } = $props();
+	let {
+		words,
+		lines,
+		busy,
+		onagree,
+	}: {
+		words: string | null;
+		lines: Line[];
+		busy: boolean;
+		onagree: (line: Line, agreed: boolean) => Promise<void>;
+	} = $props();
+
+	async function toggle(box: HTMLInputElement, line: Line) {
+		const wanted = box.checked;
+		// The box shows what the file says, not what was clicked.
+		box.checked = !wanted;
+		await onagree(line, wanted);
+	}
 </script>
 
 {#each lines as line (line.text)}
@@ -27,17 +44,28 @@
 					<dt>{label}</dt>
 					<dd>{text}</dd>
 				{/each}
-				<dt>Agreed</dt>
-				<dd>
-					{#if line.agreement?.covers}
-						{line.agreement.by ? `By ${line.agreement.by}, ` : ''}{line.agreement.at}
-					{:else if line.agreement}
-						Not to this. {line.agreement.by ?? 'They'} agreed to {line.agreement.value} at {line.agreement.at}.
-					{:else}
-						Not yet. When it is, add an <code>agreed:</code> line below <code>{line.text}</code>.
-					{/if}
-				</dd>
 			</dl>
+			<label class="agree">
+				<input
+					type="checkbox"
+					checked={isAgreed(line)}
+					aria-disabled={busy}
+					onchange={(e) => toggle(e.currentTarget, line)}
+				/>
+				<span>
+					<strong>Agreed: {inWords(line)}</strong>
+					<small>
+						{#if line.agreement?.covers}
+							{line.agreement.by ? `By ${line.agreement.by}, ` : ''}{line.agreement.at}. Unticking deletes this from the file.
+						{:else if line.agreement}
+							{line.agreement.by ?? 'They'} agreed to {line.agreement.value} at {line.agreement.at}, not to this.
+							Ticking replaces that with the time now.
+						{:else}
+							Ticking writes the time to the file, below <code>{line.text}</code>.
+						{/if}
+					</small>
+				</span>
+			</label>
 		{/if}
 	</section>
 {/each}
@@ -102,6 +130,29 @@
 	}
 	dd {
 		margin: 0;
+	}
+	.agree {
+		display: flex;
+		gap: 0.75rem;
+		align-items: flex-start;
+		margin-top: 1rem;
+		padding-top: 1rem;
+		border-top: 1px solid #eef1f5;
+		cursor: pointer;
+	}
+	.agree input {
+		flex: none;
+		width: 1.25rem;
+		height: 1.25rem;
+		margin: 0;
+		accent-color: #047857;
+		cursor: pointer;
+	}
+	.agree small {
+		display: block;
+		margin-top: 0.15rem;
+		color: #64748b;
+		font-size: 0.82rem;
 	}
 	code {
 		color: #475569;

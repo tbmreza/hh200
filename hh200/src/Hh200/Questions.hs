@@ -6,28 +6,34 @@
 module Hh200.Questions
     ( listQuestions
     , getQuestion
+    , AgreeRequest (..)
+    , AgreeError (..)
+    , agree
     , runAnswer
     ) where
 
-import           Control.Exception (IOException, SomeException, try)
+import           Control.Exception (IOException, SomeException, bracketOnError, try)
 import           Control.Monad (filterM)
-import           Data.Aeson (Value (..), decodeStrict, object, (.=))
+import           Data.Aeson (FromJSON (..), Value (..), decodeStrict, object, withObject, (.:), (.=))
 import           Data.Aeson.Types (Pair)
+import qualified Data.ByteString as BS
 import           Data.List (sort)
 import           Data.Maybe (fromMaybe)
 import           Data.Text (Text)
 import qualified Data.Text as Text
 import qualified Data.Text.Encoding as TE
 import qualified Data.Text.IO as TIO
+import           Data.Time (defaultTimeLocale, formatTime, getZonedTime)
 import           Database.SQLite.Simple (Connection)
-import           System.Directory (doesDirectoryExist, doesFileExist, listDirectory, pathIsSymbolicLink)
-import           System.FilePath (makeRelative, takeFileName, (</>))
+import           System.Directory (copyPermissions, doesDirectoryExist, doesFileExist, listDirectory, pathIsSymbolicLink, removeFile, renameFile)
+import           System.FilePath (makeRelative, takeDirectory, takeFileName, (</>))
+import           System.IO (hClose, openBinaryTempFile)
 
 import           Hh200.Agreement (Difference (..), Reading (..), readings, settingName)
 import           Hh200.Database (RunRow (..), countRequests, getRunScript, getRunVerdict, runsOfScript)
 import           Hh200.Document (docTitle, isDocument, readDocument)
 import           Hh200.Runner (resolveScriptPath, scriptRoot)
-import           Hh200.Scanner (analyzeSource)
+import           Hh200.Scanner (analyzeSource, withAgreement)
 import           Hh200.Types (Agreement (..), Load (..), Part (..), Phrase (..), Question (..), Script (..))
 
 -- | Every document under the script root, with its latest run.
@@ -67,6 +73,55 @@ getQuestion conn raw = do
                     , "runCount" .= count
                     , "runs" .= answers
                     ]
+
+-- | Tick or untick a line of a document.
+data AgreeRequest = AgreeRequest
+    { agPath   :: FilePath
+    , agSeen   :: Text  -- ^ the document as whoever ticked it saw it
+    , agLine   :: Text  -- ^ the line's text, as in @lines@
+    , agAgreed :: Bool
+    }
+
+instance FromJSON AgreeRequest where
+    parseJSON = withObject "AgreeRequest" $ \o ->
+        AgreeRequest <$> o .: "path" <*> o .: "source" <*> o .: "line" <*> o .: "agreed"
+
+data AgreeError
+    = NoDocument Text
+    | Outdated Text  -- ^ the document isn't what they saw
+    | CannotAgree Text
+
+-- | Write an @agreed@ line with the current time below the line, or delete the
+-- one it has. A document that has changed since it was read is left alone, so
+-- nobody agrees to a value they didn't see, and no edit is lost.
+agree :: AgreeRequest -> IO (Either AgreeError ())
+agree req = do
+    resolved <- resolveScriptPath (agPath req)
+    case resolved of
+        Left e -> pure (Left (NoDocument e))
+        Right path -> do
+            exists <- doesFileExist path
+            if not (exists && isDocument path) then pure (Left (NoDocument ("no such document: " <> Text.pack (agPath req)))) else do
+                now <- Text.pack . formatTime defaultTimeLocale "%Y-%m-%d %H:%M %Ez" <$> getZonedTime
+                edited <- withAgreement (Text.pack path) (agLine req) (if agAgreed req then Just now else Nothing) (agSeen req)
+                case edited of
+                    Left e -> pure (Left (CannotAgree e))
+                    Right new -> either (\(e :: IOException) -> Left (CannotAgree (Text.pack (show e)))) id <$> try (save path new)
+  where
+    save path new = do
+        current <- BS.readFile path
+        if current /= TE.encodeUtf8 (agSeen req)
+            then pure (Left (Outdated "the document has changed since this page showed it, so nothing was written: look at it again"))
+            else Right <$> replaceFile path (TE.encodeUtf8 new)
+
+-- | Replace a file's content in one step, so that no reader sees half of it.
+replaceFile :: FilePath -> BS.ByteString -> IO ()
+replaceFile path content = bracketOnError (openBinaryTempFile (takeDirectory path) ".hh200-agree") discard $ \(temp, h) -> do
+    BS.hPut h content
+    hClose h
+    copyPermissions path temp
+    renameFile temp path
+  where discard (temp, h) = hClose h >> removeFile temp
 
 -- | What a run says about its question, as the document was when it ran, and
 -- whether that is still the document's text.

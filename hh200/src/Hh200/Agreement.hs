@@ -12,6 +12,9 @@ module Hh200.Agreement
     , agreesWith
     , loadSettings
     , settingName
+    , settingKey
+    , settingText
+    , settingValue
     , Reading (..)
     , Difference (..)
     , readings
@@ -42,6 +45,23 @@ settingName s = case s of
     Within _ -> "within"
     Meets (FailedSpec {}) -> "failed"
     Meets (PercentileSpec _ p _ _) -> "p" <> Text.pack (show p)
+
+-- | What 'loadAgreed' has its agreement under.
+settingKey :: Setting -> Text
+settingKey s = case s of
+    Meets spec -> specText spec
+    _ -> settingName s
+
+-- | The line, as the report shows it.
+settingText :: Setting -> Text
+settingText s = case s of
+    UsersAre n -> "users: " <> Text.pack (show n)
+    Within w -> "within: " <> showDuration w
+    Meets spec -> specText spec
+
+-- | What an agreement to the line repeats.
+settingValue :: Setting -> Text
+settingValue = Text.strip . Text.takeWhileEnd (`notElem` (":<=" :: String)) . settingText
 
 loadSettings :: Load -> [Setting]
 loadSettings load = UsersAre (loadUsers load) : Within (loadWithin load) : map Meets (loadSpecs load)
@@ -98,20 +118,14 @@ readings questions load = map reading (loadSettings load)
     phrases = concatMap quPhrases questions
     reading s = Reading
         { rdSetting = s
-        , rdText = case s of
-            UsersAre n -> "users: " <> Text.pack (show n)
-            Within w -> "within: " <> showDuration w
-            Meets spec -> specText spec
+        , rdText = settingText s
         , rdLinked = linked
         , rdDifference = difference
-        , rdAgreement = (\a -> (a, agreesWith s (agValue a) == Just True)) <$> lookup key (loadAgreed load)
+        , rdAgreement = (\a -> (a, agreesWith s (agValue a) == Just True)) <$> lookup (settingKey s) (loadAgreed load)
         }
       where
         about = [ phText p | p <- phrases, settingName s `elem` phAbout p ]
         linked = not (null about)
-        key = case s of
-            Meets spec -> specText spec
-            _ -> settingName s
         difference = case s of
             UsersAre n | any (saysNumber n) about -> Same
                        | otherwise -> Added

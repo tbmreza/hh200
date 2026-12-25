@@ -192,8 +192,10 @@ test-suite hh200-test
     , tasty
     , tasty-hunit
     , text
+    , time
     , tls
     , transformers
+    , unix
     , unordered-containers
     , vector
     , wai

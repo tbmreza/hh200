@@ -24,18 +24,18 @@ import           Data.List (intercalate)
 import qualified Data.HashMap.Strict as Map
 import           Data.Text (Text, unpack)
 import qualified Data.Text as T
-import           Network.HTTP.Types.Status (status403, status404, status400, status409, status422, status500)
+import           Network.HTTP.Types.Status (Status, status403, status404, status400, status409, status422, status500)
 import           Network.HTTP.Types (hContentType, methodGet, methodHead, status200)
 import           Network.Mime (defaultMimeLookup)
 import           Network.Wai (Middleware, pathInfo, requestHeaderHost, requestHeaders, requestMethod, responseLBS)
 import           Network.Wai.Handler.Warp (setHost, setPort)
 import           System.Environment (lookupEnv)
-import           Web.Scotty (Options (settings), ScottyM, defaultOptions, pathParam, queryParam, regex, scottyOpts)
+import           Web.Scotty (ActionM, Options (settings), ScottyM, defaultOptions, pathParam, queryParam, regex, scottyOpts)
 import qualified Web.Scotty as Server
 
 import           Hh200.Control (controlSocketPath, controlSocketWriter)
 import           Hh200.Database (closeDb, initDb, listRuns, getRunById, getLatestRunningRun, getRunScript, listRequestsByRun)
-import           Hh200.Questions (getQuestion, listQuestions, runAnswer)
+import           Hh200.Questions (AgreeError (..), agPath, agree, getQuestion, listQuestions, runAnswer)
 import           Hh200.Runner (StartError (..), runPlan, startRun)
 
 --------------------------------------------------------------------------------
@@ -116,14 +116,20 @@ dashboardRoutes isDev = do
     Server.get "/api/questions" $
         Server.json =<< liftIO (bracket initDb closeDb listQuestions)
 
-    Server.get "/api/question" $ do
-        path <- queryParam "path"
-        found <- liftIO $ bracket initDb closeDb (`getQuestion` path)
-        case found of
-            Left err -> do
-                Server.status status404
-                Server.json $ object ["error" .= err]
-            Right question -> Server.json question
+    Server.get "/api/question" $ sendQuestion =<< queryParam "path"
+
+    -- The one route that writes to a document.
+    Server.post "/api/question/agree" $ do
+        body <- Server.body
+        case eitherDecode body of
+            Left err -> refuse status400 (T.pack err)
+            Right req -> do
+                result <- liftIO (agree req)
+                case result of
+                    Left (NoDocument e) -> refuse status404 e
+                    Left (Outdated e) -> refuse status409 e
+                    Left (CannotAgree e) -> refuse status422 e
+                    Right () -> sendQuestion (agPath req)
 
     Server.post "/api/run/plan" $ do
         body <- Server.body
@@ -184,6 +190,13 @@ dashboardRoutes isDev = do
         unless isDev $ do
             Server.setHeader "Content-Type" "text/html; charset=utf-8"
             Server.raw (BL.fromStrict spaIndex)
+
+-- | Answer with a document's question, or 404.
+sendQuestion :: FilePath -> ActionM ()
+sendQuestion path = liftIO (bracket initDb closeDb (`getQuestion` path)) >>= either (refuse status404) Server.json
+
+refuse :: Status -> Text -> ActionM ()
+refuse status err = Server.status status >> Server.json (object ["error" .= err])
 
 -- | Refuse what other websites ask of the dashboard. They can reach it through
 -- the user's browser, which runs on this machine. A page of theirs sends its
