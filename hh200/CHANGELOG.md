@@ -16,6 +16,10 @@ and this project adheres to the
 - A file named `.hhs.md` is a document: Markdown with the script in its `hhs` code blocks. Links in a quote,
   such as `[at the same time](#within)`, say which lines stand for which words, and the report shows both.
 - `agreed: 10s by Dana at 2026-12-25 08:36` below a `[Load]` or `[Specs]` line records who accepted it.
+- `hh200 browse` opens on Questions: every `.hhs.md` document under `HH200_SCRIPT_ROOT`, with the answer of
+  its latest run. A question's page shows how each phrase was tested and who agreed, runs it, and has the
+  answer as a page to download. Runs from the command line and the dashboard both count.
+- The dashboard runs `[Load]` scripts, and each such run keeps its verdict.
 - Each recorded run keeps a copy of its script; `/api/runs/:id` returns it as `script`.
 
 ### Changed

@@ -429,6 +429,7 @@ under [For review](#for-review).
 | Unix Domain Socket control channel         | Pause/resume/stop via `/tmp/uds_socket`.                                   | `src/Hh200/Cli.hs`, `src/Hh200/Dashboard.hs`             |
 | SQLite persistence (`sqlite-simple`)       | Runs in SQLite; `HH200_SQLITE` or XDG data dir.                            | `src/Hh200/Database.hs`                                  |
 | Scotty dashboard                           | Serves a SvelteKit SPA from `min/` with a JSON API.                        | `src/Hh200/Dashboard.hs`                                 |
+| Questions                                  | `/` lists the `.hhs.md` documents under `HH200_SCRIPT_ROOT` with their latest answers; `/question?path=` shows, runs and answers one. | `src/Hh200/Questions.hs`   |
 | SSE stream                                 | Hardcoded placeholder: `/api/sse` streams a static JSON blob; live run events are not wired.                                          | `src/Hh200/Dashboard.hs`                                 |
 | LSP server (stdio default, TCP debug)      | Launched via `hh200 lsp` (stdio) or `hh200 lsp --tcp PORT`. Advertises `textDocumentSync` (Full), diagnostics, range formatting, definition and references. Hover, completion and document symbols aren't implemented. | `src/Hh200/LanguageServer.hs`, `src/Hh200/Scanner.hs`, `src/Hh200/Cli.hs` |
 | JSON structural subset assertion           | Response body asserted as `⊆`, not exact equality.                         | `src/Hh200/Execution.hs` `jsonSubset`                    |

@@ -25,7 +25,7 @@ describe('api', () => {
 	});
 
 	test('getRun returns the run detail', async () => {
-		const detail: RunDetail = { run, requests: [] };
+		const detail: RunDetail = { run, requests: [], verdict: null, question: null, requestCount: 0, sameScript: true, script: null };
 		const result = await getRun(1, jsonFetch(detail));
 		expect(result).toEqual(detail);
 	});

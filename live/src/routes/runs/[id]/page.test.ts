@@ -16,6 +16,11 @@ const detail: RunDetail = {
     control_socket: '/tmp/a.sock',
   },
   requests: [],
+  verdict: null,
+  question: null,
+  requestCount: 0,
+  sameScript: true,
+  script: null,
 };
 
 describe('run detail page load', () => {

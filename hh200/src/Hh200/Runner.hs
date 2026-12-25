@@ -12,6 +12,8 @@ module Hh200.Runner
   ( RunRequest (..)
   , StartError (..)
   , runPlan
+  , resolveScriptPath
+  , scriptRoot
   , startRun
   , ForegroundRun (..)
   , runForeground
@@ -26,27 +28,28 @@ module Hh200.Runner
 
 
 import           Control.Applicative ((<|>))
-import           Control.Concurrent (forkIO, threadDelay, newEmptyMVar, takeMVar, putMVar, readMVar, tryReadMVar, MVar)
+import           Control.Concurrent (forkFinally, forkIO, threadDelay, newEmptyMVar, takeMVar, putMVar, readMVar, tryPutMVar, tryReadMVar, MVar)
 import           Control.Concurrent.STM (atomically, check, modifyTVar', newTVarIO, readTVar, readTVarIO, registerDelay, writeTVar, TVar, newTQueueIO, readTQueue, flushTQueue, writeTQueue, TQueue)
 import           Control.Monad (forM_, when, replicateM, void)
 import           Control.Monad.IO.Class (liftIO)
 import           Control.Monad.Trans.Except (ExceptT (..), runExceptT, except, throwE)
-import           Data.Aeson (Value, object, (.=), FromJSON (..), withObject, (.:), (.:?), (.!=))
+import           Data.Aeson (Value, encode, object, (.=), FromJSON (..), withObject, (.:), (.:?), (.!=))
 import           Data.Int (Int64)
-import           Control.Exception (SomeException, displayException, fromException, try)
+import           Control.Exception (SomeException, displayException, fromException, throwIO, try)
 import           Data.Maybe (fromMaybe, isJust, isNothing)
 import           Data.Text (Text)
 import qualified Data.Text as Text
+import qualified Data.Text.Encoding as TE
 import           GHC.Clock (getMonotonicTime)
 import           Database.SQLite.Simple (Connection, withTransaction)
 import           System.Directory (canonicalizePath, doesFileExist, makeAbsolute)
 import           System.Environment (getEnvironment, lookupEnv)
-import           System.FilePath (takeDirectory)
+import           System.FilePath (takeDirectory, takeFileName)
 import           System.IO (hPutStrLn, stderr)
 import           System.Timeout (timeout)
 
 import           Hh200.Control (ControlSignal (..), controlSocketPath, parseControlSignal, startControlListener)
-import           Hh200.Database (initDb, closeDb, insertRun, finishRun, getLatestRunningRun, RunRow (..), RREndTime (..), insertCapturedRequest, CapturedRequest (..), RunOrigin)
+import           Hh200.Database (initDb, closeDb, insertRun, finishRun, saveVerdict, getLatestRunningRun, RunRow (..), RREndTime (..), insertCapturedRequest, CapturedRequest (..), RunOrigin)
 import           Hh200.Execution (AssertionFailure (..), CaptureCtx (..), CourierCtx (..), Exchange (..), Reporter, localFault, newReporterWith, plainException, runScriptFinalEnv, wasReported)
 import           Hh200.Inputs (seedEnv)
 import qualified BEL
@@ -56,7 +59,7 @@ import           Hh200.Inputs (RunInputs (..), FilePolicy (..), confinedPath, ex
 import qualified Hh200.Http as Http
 import           Hh200.Scanner (analyzeFile, diagnosticsNamed)
 import           Hh200.TokenBucketWorkerPool (courier, courierWith, summarizeSends, RunState (..))
-import           Hh200.Verdict (Outcome (..), Results (..), UserEnd (..), Verdict (..), judge, lateAfterMs)
+import           Hh200.Verdict (Outcome (..), Results (..), UserEnd (..), Verdict (..), judge, lateAfterMs, showDuration)
 import           Hh200.Types (Load (..), Script (..), Diagnostic (..), SrcSpan (..))
 
 -- | A start-run request body. @name@ may be blank; @script@ is a
@@ -124,10 +127,16 @@ runPlan req
                                         then [((1, 1) :: (Int, Int), err)]
                                         else [ (spanStart (diagSpan d), diagMessage d) | d <- diags ]
                                 pure $ planInvalid errs
-                            Right (_, script) | Just _ <- scriptLoad script ->
-                                pure $ planInvalid [((1, 1) :: (Int, Int), loadIsForCli)]
+                            Right (_, script) | Just load <- scriptLoad script -> pure $
+                                if overridesLoad req
+                                    then planInvalid [((1, 1) :: (Int, Int), loadSaysHow)]
+                                    else planOk (loadUsers load) (loadLength load) (Just (loadUsers load * length (callItems script))) (length (callItems script))
                             Right (_, script) ->
-                                pure $ planOk (reqNvu req) (reqDuration req) (length (callItems script))
+                                let n = length (callItems script)
+                                    once = reqDuration req <= 0
+                                in pure $ planOk (reqNvu req)
+                                    (if once then "single-shot" else Text.pack (show (reqDuration req)) <> " seconds")
+                                    (if once then Just (max 0 (reqNvu req) * n) else Nothing) n
 
 planInvalid :: [((Int, Int), Text)] -> Value
 planInvalid diags = object
@@ -136,8 +145,8 @@ planInvalid diags = object
                   | ((l, c), m) <- diags ]
     ]
 
-planOk :: Int -> Int -> Int -> Value
-planOk nvu duration nCallItems = object
+planOk :: Int -> Text -> Maybe Int -> Int -> Value
+planOk nvu wallClock requests nCallItems = object
     [ "scriptValid" .= True
     , "errors" .= ([] :: [Value])
     , "inFlightCeiling" .= max 0 nvu
@@ -148,16 +157,13 @@ planOk nvu duration nCallItems = object
     , "callItems" .= nCallItems
     ]
   where
-    wallClock :: Text
-    wallClock = if duration <= 0 then "single-shot" else Text.pack (show duration) <> " seconds"
-
     rateReason :: Text
     rateReason = "resolved from the script header/environment (hh200 analyze), not yet available in the UI"
 
     totalRequests :: Value
-    totalRequests
-        | duration <= 0 = object [ "known" .= True, "value" .= (max 0 nvu * nCallItems) ]
-        | otherwise     = object [ "known" .= False, "reason" .= ("depends on the resolved rate limit" :: Text) ]
+    totalRequests = case requests of
+        Just n  -> object [ "known" .= True, "value" .= n ]
+        Nothing -> object [ "known" .= False, "reason" .= ("depends on the resolved rate limit" :: Text) ]
 
 -- | Magic values for a freshly-inserted run row.
 defaultRunName :: Text
@@ -179,14 +185,21 @@ resolveScript :: RunRequest -> ExceptT StartError IO (FilePath, Text, Script)
 resolveScript req = do
     path <- liftEither' StartRejected (resolveScriptPath (Text.unpack (reqScript req)))
     (source, script) <- liftEither' StartRejected (analyzeFile path)
-    case scriptLoad script of
-        Just _ -> throwE (StartRejected loadIsForCli)
-        Nothing -> pure (path, source, script)
+    when (isJust (scriptLoad script) && overridesLoad req) $ throwE (StartRejected loadSaysHow)
+    pure (path, source, script)
 
--- | Running such a script without judging it would call a broken spec
--- @completed@.
-loadIsForCli :: Text
-loadIsForCli = "the dashboard can't run a script with [Load] yet; run it from the command line"
+-- | Whether a request asks for another load than one run of the script, as
+-- @--nvu@ and @--duration@ do on the command line.
+overridesLoad :: RunRequest -> Bool
+overridesLoad req = reqNvu req /= 1 || reqDuration req /= 0 || reqRampUp req /= 0
+
+loadSaysHow :: Text
+loadSaysHow = "[Load] says how the script runs: leave users at 1, and duration and ramp-up at 0"
+
+loadLength :: Load -> Text
+loadLength load
+    | loadWithin load == 0 = "everyone starts at once"
+    | otherwise = "everyone starts within " <> showDuration (loadWithin load)
 
 -- | ??: specify the why and the when of ensuring no active runs.
 ensureNoActiveRun :: Connection -> ExceptT StartError IO ()
@@ -226,13 +239,39 @@ startRun :: RunRequest -> IO (Either StartError Int64)
 startRun req = runExceptT $ do
     except (validateRequest req)
     (path, source, script) <- resolveScript req
-    conn <- liftIO initDb
-    -- ensureNoActiveRun conn
-    sock <- liftIO controlSocketPath
-    rid <- insertNewRun conn source req path sock
     inputs <- liftIO (dashboardRunInputs path)
-    liftIO $ launchWorkers conn rid inputs script sock (reqNvu req) (reqDuration req) (reqRampUp req)
-    pure rid
+    case scriptLoad script of
+        Just load -> liftEither' StartRejected $ startLoad load ForegroundRun
+            { frName = if Text.null (reqName req) then Text.pack (takeFileName path) else reqName req
+            , frScriptPath = Text.pack path
+            , frSource = source
+            , frInputs = inputs
+            , frScript = script
+            , frNvu = loadUsers load
+            , frDuration = 0
+            }
+        Nothing -> do
+            conn <- liftIO initDb
+            -- ensureNoActiveRun conn
+            sock <- liftIO controlSocketPath
+            rid <- insertNewRun conn source req path sock
+            liftIO $ launchWorkers conn rid inputs script sock (reqNvu req) (reqDuration req) (reqRampUp req)
+            pure rid
+
+-- | 'runLoad' in the background; returns once the run is recorded. A run that
+-- can't be recorded doesn't start, as nobody would see its verdict.
+startLoad :: Load -> ForegroundRun -> IO (Either Text Int64)
+startLoad load fr = do
+    started <- newEmptyMVar
+    let onRecorded recorded = do
+            _ <- tryPutMVar started recorded
+            either (throwIO . userError . Text.unpack) (const (pure ())) recorded
+    _ <- forkFinally (runLoadWith onRecorded (const (pure ())) fr load) $ \r -> case r of
+        Left e -> do
+            first <- tryPutMVar started (Left (Text.pack (displayException e)))
+            when (not first) $ hPutStrLn stderr ("error: a run ended early: " ++ displayException e)
+        Right _ -> pure ()
+    takeMVar started
 
 -- | Fork one courier per virtual user (staggered by @rampUp@), a duration timer
 -- (timed runs only), and a completion watcher that marks the run @completed@/
@@ -316,7 +355,7 @@ startCapture conn rid = do
 -- | A run started from the command line (@hh200 script.hhs@).
 data ForegroundRun = ForegroundRun
   { frName       :: Text
-  , frScriptPath :: Text     -- ^ as given; empty for a @--call@ snippet
+  , frScriptPath :: Text     -- ^ absolute; empty for a @--call@ snippet
   , frSource     :: Text     -- ^ the script as it was read, kept with the run
   , frInputs     :: RunInputs
   , frScript     :: Script
@@ -334,11 +373,11 @@ data ForegroundRun = ForegroundRun
 -- Returns 'True' when a virtual user failed. A database that can't take the
 -- run row only costs the recording: the script still runs.
 runForeground :: (IO () -> IO ()) -> ForegroundRun -> IO Bool
-runForeground onStart fr = foregroundWith onStart fr vu finish
+runForeground onStart fr = foregroundWith (const (pure ())) onStart fr vu finish
   where
     vu reporter capCtx newMgr cue _ hole =
         courier reporter capCtx newMgr (frInputs fr) (frScript fr) (cue, frDuration fr) hole
-    finish results = pure (failed, status)
+    finish results = pure (failed, status, Nothing)
       where
         failed = or [ b | Just b <- results ]
         status | failed                 = "failed"
@@ -350,7 +389,12 @@ runForeground onStart fr = foregroundWith onStart fr vu finish
 -- run is recorded as @completed@, @failed@ or @inconclusive@, or @cancelled@
 -- when it was stopped and nothing was certain by then.
 runLoad :: (IO () -> IO ()) -> ForegroundRun -> Load -> IO Verdict
-runLoad onStart fr load = do
+runLoad = runLoadWith (const (pure ()))
+
+-- | 'runLoad', telling the first argument the run's id, or why it can't be
+-- recorded, before anything is sent.
+runLoadWith :: (Either Text Int64 -> IO ()) -> (IO () -> IO ()) -> ForegroundRun -> Load -> IO Verdict
+runLoadWith onRecorded onStart fr load = do
     began <- newEmptyMVar
     exchanges <- newTVarIO []
     let onStart' stop = getMonotonicTime >>= putMVar began >> onStart stop
@@ -368,19 +412,24 @@ runLoad onStart fr load = do
             putMVar hole (either endOf (const (maybe Unfinished (const Finished) sent)) r, (,) intended <$> sent)
         finish users = do
             seen <- readTVarIO exchanges
+            start <- readMVar began
             let ends = [ maybe Unfinished fst u | u <- users ]
                 verdict = judge load Results
                     { rsEnds = ends
                     , rsTimes = [ if exAnswered ex then Just (exMillis ex) else Nothing | ex <- seen ]
                     , rsHealth = summarizeSends lateAfterMs
                         [ (intended * 1000, left * 1000) | Just (_, Just (intended, left)) <- users ]
+                    , rsPlanned = [ fromIntegral (staggerMicros (loadWithin load) (loadUsers load) i) / 1e6 | i <- [0 .. loadUsers load - 1] ]
+                    , rsStarted = [ left - start | Just (_, Just (_, left)) <- users ]
+                    , rsOpen = [ (exLeftAt ex, exLeftAt ex + exMillis ex / 1000) | ex <- seen ]
                     }
-            pure (verdict, case vdOutcome verdict of
+                recorded status = (verdict, status, Just (TE.decodeUtf8 (BL.toStrict (encode verdict))))
+            pure $ recorded (case vdOutcome verdict of
                 Passed -> "completed"
                 Failed -> "failed"
                 Inconclusive | Unfinished `elem` ends -> "cancelled"
                              | otherwise -> "inconclusive")
-    foregroundWith onStart' fr { frNvu = loadUsers load, frDuration = 0 } vu finish
+    foregroundWith onRecorded onStart' fr { frNvu = loadUsers load, frDuration = 0 } vu finish
   where
     endOf e
         | Just why <- localFault e = OurFault why
@@ -400,13 +449,14 @@ runLoad onStart fr load = do
 -- | The parts 'runForeground' and 'runLoad' share. @vu@ is one virtual user,
 -- given its number; it fills its hole when done. @finish@ gets what the users
 -- left ('Nothing' for one still busy when a stopped run gave up on it), and
--- returns the result and the status to record.
+-- returns the result, and the status and verdict to record. @onRecorded@ is
+-- told the run's id before any user starts.
 foregroundWith
-    :: (IO () -> IO ()) -> ForegroundRun
+    :: (Either Text Int64 -> IO ()) -> (IO () -> IO ()) -> ForegroundRun
     -> (Reporter -> Maybe CaptureCtx -> IO Http.Manager -> TVar RunState -> Int -> MVar u -> IO ())
-    -> ([Maybe u] -> IO (r, Text))
+    -> ([Maybe u] -> IO (r, Text, Maybe Text))
     -> IO r
-foregroundWith onStart fr vu finish = do
+foregroundWith onRecorded onStart fr vu finish = do
     conn <- initDb
     sock <- controlSocketPath
     inserted <- insertRun conn (frSource fr) RunRow
@@ -420,6 +470,7 @@ foregroundWith onStart fr vu finish = do
         , runRateLimit = 0.0
         , runControlSocket = Text.pack sock
         }
+    onRecorded inserted
     recording <- case inserted of
         Right rid -> do
             (capCtx, flushCapture) <- startCapture conn rid
@@ -463,9 +514,11 @@ foregroundWith onStart fr vu finish = do
     -- its requests and verdict are recorded, but don't hang on a slow server.
     _ <- timeout stopGraceMicros (mapM_ readMVar drawer)
     results <- mapM tryReadMVar drawer
-    (result, status) <- finish results
+    (result, status, verdict) <- finish results
     forM_ recording $ \(rid, _, flushCapture) -> do
         flushCapture
+        -- First, so that a finished run always has its verdict.
+        mapM_ (saveVerdict conn rid) verdict
         finished <- finishRun conn rid status
         either (\e -> hPutStrLn stderr ("warning: could not record the run's end: " ++ Text.unpack e))
                pure finished

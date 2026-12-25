@@ -32,6 +32,7 @@ model Run {
   rate_limit     Float
   control_socket String
   script         String?
+  verdict        String?
 
   requests Request[]
 

@@ -9,6 +9,7 @@
 	class:running={status === 'running'}
 	class:completed={status === 'completed'}
 	class:failed={status === 'failed'}
+	class:inconclusive={status === 'inconclusive'}
 	class:cancelled={status === 'cancelled'}
 >
 	{status}
@@ -31,6 +32,10 @@
 	.failed {
 		background: #fef2f2;
 		color: #b91c1c;
+	}
+	.inconclusive {
+		background: #fef9c3;
+		color: #854d0e;
 	}
 	.cancelled {
 		background: #f3f4f6;

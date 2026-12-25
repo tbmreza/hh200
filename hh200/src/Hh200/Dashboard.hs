@@ -11,6 +11,7 @@ module Hh200.Dashboard
 
 
 import           Control.Concurrent (threadDelay)
+import           Control.Exception (IOException, bracket, try)
 import           Control.Monad (forever, unless)
 import           Control.Monad.IO.Class (liftIO)
 import qualified Data.ByteString as BS
@@ -29,11 +30,12 @@ import           Network.Mime (defaultMimeLookup)
 import           Network.Wai (Middleware, pathInfo, requestHeaderHost, requestHeaders, requestMethod, responseLBS)
 import           Network.Wai.Handler.Warp (setHost, setPort)
 import           System.Environment (lookupEnv)
-import           Web.Scotty (Options (settings), ScottyM, defaultOptions, pathParam, regex, scottyOpts)
+import           Web.Scotty (Options (settings), ScottyM, defaultOptions, pathParam, queryParam, regex, scottyOpts)
 import qualified Web.Scotty as Server
 
 import           Hh200.Control (controlSocketPath, controlSocketWriter)
-import           Hh200.Database (initDb, listRuns, getRunById, getLatestRunningRun, getRunScript, listRequestsByRun)
+import           Hh200.Database (closeDb, initDb, listRuns, getRunById, getLatestRunningRun, getRunScript, listRequestsByRun)
+import           Hh200.Questions (getQuestion, listQuestions, runAnswer)
 import           Hh200.Runner (StartError (..), runPlan, startRun)
 
 --------------------------------------------------------------------------------
@@ -42,7 +44,9 @@ import           Hh200.Runner (StartError (..), runPlan, startRun)
 -- -- Frontend-initiated
 -- GET /api/runs           List runs from SQLite
 -- GET /api/runs/live      In-progress run at the time being (not implemented)
--- GET /api/runs/:runId    Completed run detail (not implemented)
+-- GET /api/runs/:runId    A run, its requests, verdict and script
+-- GET /api/questions      The .hhs.md documents under the script root
+-- GET /api/question?path= One of them, with its runs
 --
 -- -- Backend-initiated
 -- GET /sse                SSE stream for live data
@@ -103,11 +107,23 @@ dashboardRoutes isDev = do
                         Server.json $ object ["error" .= unpack err]
                     Right rs -> do
                         source <- liftIO $ getRunScript conn (fromIntegral runId)
-                        Server.json $ object
-                            [ "run" .= row
-                            , "script" .= source
+                        answer <- liftIO $ runAnswer conn source row
+                        Server.json $ object $ answer ++
+                            [ "script" .= source
                             , "requests" .= rs
                             ]
+
+    Server.get "/api/questions" $
+        Server.json =<< liftIO (bracket initDb closeDb listQuestions)
+
+    Server.get "/api/question" $ do
+        path <- queryParam "path"
+        found <- liftIO $ bracket initDb closeDb (`getQuestion` path)
+        case found of
+            Left err -> do
+                Server.status status404
+                Server.json $ object ["error" .= err]
+            Right question -> Server.json question
 
     Server.post "/api/run/plan" $ do
         body <- Server.body
@@ -139,9 +155,12 @@ dashboardRoutes isDev = do
         body :: BL.ByteString <- Server.body
 
         path <- liftIO controlSocketPath
-        liftIO $ controlSocketWriter path body
-
-        Server.json $ object ["ok" .= ((show body) :: String)]
+        sent <- liftIO (try (controlSocketWriter path body) :: IO (Either IOException ()))
+        case sent of
+            Right () -> Server.json $ object ["ok" .= ((show body) :: String)]
+            Left _ -> do
+                Server.status status409
+                Server.json $ object ["error" .= ("no run is listening: it may have just ended" :: Text)]
 
     Server.get "/api/sse" $ do
         Server.setHeader "Content-Type" "text/event-stream"

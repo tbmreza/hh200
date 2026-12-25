@@ -12,6 +12,7 @@ module Hh200.Verdict
     , UserEnd (..)
     , Results (..)
     , Verdict (..)
+    , Check (..)
     , judge
     , lateAfterMs
     , parseSpec
@@ -21,6 +22,7 @@ module Hh200.Verdict
     , showDuration
     ) where
 
+import           Data.Aeson (ToJSON (..), object, (.=))
 import           Data.List (group, sort, sortOn)
 import           Data.Maybe (fromMaybe, listToMaybe)
 import           Data.Ord (Down (..))
@@ -47,12 +49,37 @@ data Results = Results
     { rsEnds   :: [UserEnd]       -- ^ one per user
     , rsTimes  :: [Maybe Double]  -- ^ each request's response time in ms; 'Nothing' without a response
     , rsHealth :: RunHealth       -- ^ whether each user's first request left on time
+    , rsPlanned :: [Double]       -- ^ when each user should have started, in seconds from the first
+    , rsStarted :: [Double]       -- ^ when the ones that did, did
+    , rsOpen   :: [(Double, Double)]  -- ^ when each request was open: from, to
     }
 
 data Verdict = Verdict
     { vdOutcome :: Outcome
     , vdReport  :: Text  -- ^ for the user; the first line starts with the outcome
+    , vdReasons :: [Text]  -- ^ what hh200's own side did wrong
+    , vdChecks  :: [Check]
+    , vdLatestMs :: Double  -- ^ how late the latest user started
+    , vdOpenAtOnce :: Int  -- ^ the most requests open at the same moment
+    , vdStarts  :: [(Double, Int, Int)]  -- ^ over time, in seconds: users due by then, and started
     }
+
+-- | A spec, and what the run measured.
+data Check = Check
+    { ckLine     :: Text
+    , ckMeasured :: Text
+    , ckHolds    :: Bool
+    }
+
+instance ToJSON Verdict where
+    toJSON v = object
+        [ "outcome" .= case vdOutcome v of { Passed -> "passed" :: Text; Failed -> "failed"; Inconclusive -> "inconclusive" }
+        , "reasons" .= vdReasons v
+        , "checks" .= [ object [ "line" .= ckLine c, "measured" .= ckMeasured c, "holds" .= ckHolds c ] | c <- vdChecks v ]
+        , "latestMs" .= vdLatestMs v
+        , "openAtOnce" .= vdOpenAtOnce v
+        , "starts" .= vdStarts v
+        ]
 
 -- | How late a user may start, in milliseconds, before the run says more about
 -- this machine than about the target.
@@ -60,7 +87,15 @@ lateAfterMs :: Double
 lateAfterMs = 100
 
 judge :: Load -> Results -> Verdict
-judge load rs = Verdict outcome (Text.unlines (headline : table))
+judge load rs = Verdict
+    { vdOutcome = outcome
+    , vdReport = Text.unlines (headline : table)
+    , vdReasons = excuses
+    , vdChecks = [ Check (specText s) (measured s) (holds failures s) | s <- specs ]
+    , vdLatestMs = latest
+    , vdOpenAtOnce = mostAtOnce (rsOpen rs)
+    , vdStarts = startsOverTime (rsPlanned rs) (rsStarted rs)
+    }
   where
     outcome
         | null excuses = if null broken then Passed else Failed
@@ -118,6 +153,17 @@ judge load rs = Verdict outcome (Text.unlines (headline : table))
         FailedSpec {} -> grouped failures <> " of " <> counted (loadUsers load) "user" <> " failed"
         PercentileSpec _ p _ _ -> maybe "no response" millis (percentile p)
             <> ", over " <> counted (length times) "request"
+
+-- | The most intervals that overlap; one that ends as another starts doesn't.
+mostAtOnce :: [(Double, Double)] -> Int
+mostAtOnce spans = maximum (0 : scanl (+) 0 [ d | (_, d) <- sort ([ (from, 1) | (from, _) <- spans ] ++ [ (to, -1) | (_, to) <- spans ]) ])
+
+-- | At 41 moments over the run, how many users were due and how many had started.
+startsOverTime :: [Double] -> [Double] -> [(Double, Int, Int)]
+startsOverTime planned started = [ (t, by t planned, by t started) | end > 0, i <- [0 .. 40 :: Int], let t = end * fromIntegral i / 40 ]
+  where
+    end = maximum (0 : planned ++ started)
+    by t = length . filter (<= t)
 
 mostCommonFirst :: [Text] -> [(Text, Int)]
 mostCommonFirst whys = sortOn (Down . snd) [ (w, length g) | g@(w : _) <- group (sort whys) ]

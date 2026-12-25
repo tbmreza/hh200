@@ -1,5 +1,7 @@
 import type {
 	LiveRun,
+	QuestionDetail,
+	QuestionsResponse,
 	Run,
 	RunDetail,
 	RunPlan,
@@ -12,7 +14,11 @@ import type {
 type FetchLike = typeof fetch;
 
 async function asJson<T>(res: Response): Promise<T> {
-	if (!res.ok) throw new Error(`request failed: ${res.url} returned HTTP ${res.status}`);
+	if (!res.ok) {
+		const body = await res.json().catch(() => null);
+		const reason = typeof body?.error === 'string' ? body.error : `${res.url} returned HTTP ${res.status}`;
+		throw new Error(reason);
+	}
 	return res.json() as Promise<T>;
 }
 
@@ -27,6 +33,19 @@ export async function getRun(id: number, fetchImpl: FetchLike = fetch): Promise<
 	return asJson<RunDetail>(res);
 }
 
+export async function listQuestions(fetchImpl: FetchLike = fetch): Promise<QuestionsResponse> {
+	return asJson<QuestionsResponse>(await fetchImpl('/api/questions'));
+}
+
+export async function getQuestion(
+	path: string,
+	fetchImpl: FetchLike = fetch
+): Promise<QuestionDetail> {
+	return asJson<QuestionDetail>(
+		await fetchImpl(`/api/question?path=${encodeURIComponent(path)}`)
+	);
+}
+
 export async function getLiveRun(fetchImpl: FetchLike = fetch): Promise<LiveRun> {
 	const res = await fetchImpl('/api/runs/live');
 	return asJson<LiveRun>(res);
@@ -38,7 +57,7 @@ export async function sendSignal(signal: RunSignal, fetchImpl: FetchLike = fetch
 		headers: { 'Content-Type': 'text/plain' },
 		body: signal,
 	});
-	if (!res.ok) throw new Error(`signal ${signal} returned HTTP ${res.status}`);
+	await asJson(res);
 }
 
 export async function planRun(req: RunRequest, fetchImpl: FetchLike = fetch): Promise<RunPlan> {

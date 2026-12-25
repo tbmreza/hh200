@@ -21,13 +21,13 @@ import           System.Exit (exitWith, ExitCode(ExitFailure))
 import           GHC.IO.Encoding (mkTextEncoding, setFileSystemEncoding, setLocaleEncoding)
 import           System.IO (BufferMode (..), hPutStrLn, hSetBinaryMode, hSetBuffering, hSetEncoding, stderr, stdin, stdout, utf8)
 import qualified System.IO (hFlush)
-import           System.Directory (getCurrentDirectory, doesFileExist)
+import           System.Directory (canonicalizePath, getCurrentDirectory, doesFileExist)
 import           System.Environment (getEnvironment)
 import           System.FilePath (takeDirectory, takeFileName, (</>))
 import           Hh200.Agreement (readingReport)
 import           Hh200.Inputs (RunInputs (..), FilePolicy (..), externalVars, parseVarArg)
 import qualified Data.Aeson as Json (encode)
-import           Data.Maybe (fromMaybe, isJust)
+import           Data.Maybe (isJust)
 import           Data.Text (Text, pack)
 import qualified Data.Text as Text
 import qualified Data.Text.IO as TIO
@@ -458,7 +458,10 @@ goMode src script args = do
     -- script file, or any load, is a check.
     oneOff = call args && nvu args == 1 && duration args == 0
 
-    scriptPath = if call args then "" else pack (fromMaybe "" (source args))
+    -- Absolute, so that the dashboard can tell which file a run is of.
+    absoluteScriptPath = case source args of
+        Just path | not (call args), path /= "-" -> pack <$> canonicalizePath path
+        _ -> pure ""
 
     -- Script of single call item, repeatedly fired for duration unless
     -- interrupted.
@@ -494,6 +497,7 @@ goMode src script args = do
         when (nvu args /= 1 || duration args /= 0) $ do
             hPutStrLn stderr "error: --output runs the script once: it can't be combined with --nvu or --duration"
             exitWith (ExitFailure 2)
+        scriptPath <- absoluteScriptPath
         let recording = if record args then Just (cliRunName args, scriptPath, src) else Nothing
         fetched <- runOnce recording inputs script
         case fetched of
@@ -507,14 +511,15 @@ goMode src script args = do
 
     testSimple :: RunInputs -> IO ()
     testSimple inputs = do
-        failed <- runForeground stopOnCtrlC (foregroundRun inputs)
+        failed <- runForeground stopOnCtrlC =<< foregroundRun inputs
         when failed $
             exitWith (ExitFailure 1)
 
     -- A script with [Load]: the verdict goes to stdout, and to the exit status.
     testLoad :: RunInputs -> Load -> IO ()
     testLoad inputs load = do
-        verdict <- runLoad stopOnCtrlC (foregroundRun inputs) load
+        run <- foregroundRun inputs
+        verdict <- runLoad stopOnCtrlC run load
         TIO.putStr (vdReport verdict <> readingReport (scriptAsked script) load)
         System.IO.hFlush stdout
         case vdOutcome verdict of
@@ -525,15 +530,17 @@ goMode src script args = do
     -- Ctrl+C stops the run; a second Ctrl+C kills the process.
     stopOnCtrlC stop = void $ installHandler sigINT (CatchOnce stop) Nothing
 
-    foregroundRun inputs = ForegroundRun
-        { frName = cliRunName args
-        , frScriptPath = scriptPath
-        , frSource = src
-        , frInputs = inputs
-        , frScript = script
-        , frNvu = nvu args
-        , frDuration = duration args
-        }
+    foregroundRun inputs = do
+        scriptPath <- absoluteScriptPath
+        pure ForegroundRun
+            { frName = cliRunName args
+            , frScriptPath = scriptPath
+            , frSource = src
+            , frInputs = inputs
+            , frScript = script
+            , frNvu = nvu args
+            , frDuration = duration args
+            }
 
 -- | A CLI run is named after its script file; a @--call@ snippet or stdin
 -- gets the default name.

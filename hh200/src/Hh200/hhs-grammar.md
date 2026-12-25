@@ -108,8 +108,9 @@ repeats the value, so that when the line changes, the report says that the new
 value isn't agreed. The name, the time of day and the offset may be left out.
 Agreements never change the verdict.
 
-`--nvu`, `--duration` and `--output` can't be combined with `[Load]`, and the
-dashboard doesn't run such a script yet.
+`--nvu`, `--duration` and `--output` can't be combined with `[Load]`. Neither can
+other numbers in the dashboard's New run form: use 1 user, no duration and no
+ramp-up, and the script's own load applies.
 
 ## Documents
 

@@ -1,7 +1,8 @@
-import { redirect } from '@sveltejs/kit';
+import type { LoadEvent } from '@sveltejs/kit';
+import { listQuestions } from '$lib/api';
 
 export const prerender = false;
 
-export function load() {
-	redirect(307, '/runs');
+export async function load({ fetch }: LoadEvent) {
+	return listQuestions(fetch);
 }

@@ -235,7 +235,7 @@ testSigWithoutRun :: TestTree
 testSigWithoutRun = testCase "a dashboard signal with no run is an error, and the dashboard keeps serving" $
     withStage $ \st -> do
         code <- apiSig st "pause"
-        assertBool ("an error status, got " ++ show code) (code >= 400)
+        assertEqual "nothing to signal" 409 code
         void (apiGet st "/api/runs")
 
 testMcpSessionEndLeavesRun :: TestTree

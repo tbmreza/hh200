@@ -13,15 +13,17 @@ module Hh200.Document
     ) where
 
 import           Data.Char (isDigit)
+import           Data.Maybe (listToMaybe)
 import           Data.Text (Text)
 import qualified Data.Text as Text
 
-import           Hh200.Types (DiagCode (..), Diagnostic (..), Phrase (..), Question (..), SrcPos, SrcSpan (..))
+import           Hh200.Types (DiagCode (..), Diagnostic (..), Part (..), Phrase (..), Question (..), SrcPos, SrcSpan (..))
 
 data Document = Document
     { docScript :: Text
       -- ^ The document with every line outside a @hhs@ block left empty, so
       -- that a position in the script is the same position in the document.
+    , docTitle  :: Maybe Text  -- ^ the first @# heading@
     , docQuotes :: [Quote]  -- ^ the ones that link to the script
     }
 
@@ -37,6 +39,7 @@ isDocument path = ".hhs.md" `Text.isSuffixOf` Text.toLower (Text.pack path)
 data Line
     = Script Text
     | Quoted Int Text
+    | Title Text
     | Other
 
 readDocument :: Text -> Either Diagnostic Document
@@ -47,6 +50,7 @@ readDocument src = do
             "put the script between a ```hhs line and a ``` line")
         else Right Document
             { docScript = Text.intercalate "\n" [ case l of { Script t -> t; _ -> "" } | l <- ls ]
+            , docTitle = listToMaybe [ t | Title t <- ls ]
             , docQuotes = [ q | q <- map quote (quotes ls), not (null (quSpans q)) ]
             }
 
@@ -66,8 +70,11 @@ prose afterScript ls = case ls of
                   | otherwise -> (Other :) <$> code n fence True rest
             _ -> (Other :) <$> code n fence False rest
         | "```hhs" `Text.isPrefixOf` unnested l || "~~~hhs" `Text.isPrefixOf` unnested l -> Left (misplaced n l)
-        | otherwise -> (maybe Other (uncurry Quoted) (quotedText l) :) <$> prose False rest
+        | otherwise -> (maybe heading (uncurry Quoted) (quotedText l) :) <$> prose False rest
   where
+    heading = case Text.stripPrefix "# " . snd =<< listToMaybe ls of
+        Just t | not (Text.null (Text.strip t)) -> Title (Text.strip t)
+        _ -> Other
     misplaced n l = problem n 1 (Text.length l) "a ```hhs block starts at the left margin"
         "move it out of the quote or list, or it would be left out of the script"
     unnested = Text.dropWhile (\c -> isDigit c || c `elem` (" \t>*+-.)" :: String))
@@ -124,17 +131,20 @@ quotes = go . zip [1 ..]
 
 -- | Take the links out of a quote, leaving their text.
 quote :: [(Char, SrcPos)] -> Quote
-quote chars = Quote { quQuestion = Question (Text.pack asked) [ p | (p, _) <- found ], quSpans = map snd found }
+quote chars = Quote { quQuestion = Question (map fst parts), quSpans = [ at | (Linked _, Just at) <- parts ] }
   where
-    (asked, found) = go chars
-    go cs = case cs of
-        [] -> ("", [])
+    parts = go "" chars
+    -- The plain words so far, backwards.
+    go before cs = case cs of
+        [] -> plain before
         ('[', _) : rest | Just (text, target, after) <- link rest ->
-            let (more, others) = go after
-                here = [ (Phrase (Text.pack (map fst text)) (Text.splitOn "," (Text.pack names)), spanOf target)
-                       | '#' : names <- [map fst target] ]
-            in (map fst text ++ more, here ++ others)
-        (c, _) : rest -> let (more, others) = go rest in (c : more, others)
+            case map fst target of
+                '#' : names -> plain before
+                    ++ (Linked (Phrase (Text.pack (map fst text)) (Text.splitOn "," (Text.pack names))), Just (spanOf target))
+                    : go "" after
+                _ -> go (reverse (map fst text) ++ before) after
+        (c, _) : rest -> go (c : before) rest
+    plain before = [ (Words (Text.pack (reverse before)), Nothing) | not (null before) ]
 
     link cs = case break ((`elem` ("[]" :: String)) . fst) cs of
         (text@(_ : _), (']', _) : ('(', _) : rest)

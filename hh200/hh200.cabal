@@ -42,6 +42,7 @@ library
       Hh200.Inputs
       Hh200.LanguageServer
       Hh200.McpServer
+      Hh200.Questions
       Hh200.Report
       Hh200.Runner
       Hh200.Scanner
@@ -150,6 +151,7 @@ test-suite hh200-test
       LspSpec
       McpProtocolSpec
       McpResourceSpec
+      QuestionsSpec
       ReleaseScriptSpec
       ReportSpec
       ScannerSpec

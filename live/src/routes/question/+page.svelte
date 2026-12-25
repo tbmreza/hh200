@@ -1,0 +1,288 @@
+<script lang="ts">
+	import { getQuestion, sendSignal, startRun } from '$lib/api';
+	import AnswerCard from '$lib/components/AnswerCard.svelte';
+	import AskedQuote from '$lib/components/AskedQuote.svelte';
+	import LineDetails from '$lib/components/LineDetails.svelte';
+	import { inWords, linesFor, overdue, phraseTag, readiness, summarize } from '$lib/questions';
+	import type { AskedPart, QuestionDetail } from '$lib/types';
+
+	let { data }: { data: { path: string; question: QuestionDetail } } = $props();
+
+	// The page's own reads, newer than what it was opened with.
+	let fresh = $state<QuestionDetail | null>(null);
+	const q = $derived(fresh?.path === data.question.path ? fresh : data.question);
+	const latest = $derived(q.runs[0]);
+	const running = $derived(latest?.run.status === 'running' && !overdue(latest, Date.now()));
+	const finished = $derived(q.runs.find((r) => r.run.status !== 'running'));
+
+	// What the details are about, by place, so that it survives a reload.
+	let chosen = $state<{ quote: number; part: number } | { line: string } | null>(null);
+	const phrases = $derived(q.asked.flatMap((parts) => parts.filter((p) => p.about)));
+	const unlinked = $derived(q.lines.filter((l) => !l.linked && l.difference !== 'same'));
+	const selectedLine = $derived(chosen && 'line' in chosen ? q.lines.find((l) => l.name === (chosen as { line: string }).line) : undefined);
+	const selectedPart = $derived.by((): AskedPart | null => {
+		if (selectedLine) return null;
+		const kept = chosen && 'quote' in chosen ? q.asked[chosen.quote]?.[chosen.part] : undefined;
+		if (kept?.about) return kept;
+		return phrases.find((p) => ['easier', 'added'].includes(phraseTag(p, q.lines).tone)) ?? phrases[0] ?? null;
+	});
+
+	function select(part: AskedPart) {
+		const quote = q.asked.findIndex((parts) => parts.includes(part));
+		if (quote >= 0) chosen = { quote, part: q.asked[quote]!.indexOf(part) };
+	}
+
+	let busy = $state(false);
+	let failure = $state<string | null>(null);
+
+	async function act(action: () => Promise<unknown>) {
+		busy = true;
+		failure = null;
+		try {
+			await action();
+			fresh = await getQuestion(data.path);
+		} catch (e) {
+			failure = e instanceof Error ? e.message : String(e);
+		} finally {
+			busy = false;
+		}
+	}
+
+	const run = () => act(() => startRun({ name: '', script: q.path, nvu: 1, duration: 0, rampUp: 0 }));
+
+	// Follow the run, and the file as it is saved in an editor.
+	let lost = $state(false);
+	$effect(() => {
+		const wait = running ? 1000 : 3000;
+		let timer: ReturnType<typeof setTimeout>;
+		let stopped = false;
+		const tick = async () => {
+			if (document.visibilityState === 'visible') {
+				try {
+					fresh = await getQuestion(data.path);
+					lost = false;
+				} catch {
+					lost = true;
+				}
+			}
+			if (!stopped) timer = setTimeout(tick, wait);
+		};
+		timer = setTimeout(tick, wait);
+		return () => {
+			stopped = true;
+			clearTimeout(timer);
+		};
+	});
+</script>
+
+<svelte:head><title>{q.title}</title></svelte:head>
+
+<a class="up" href="/">Questions</a>
+<header>
+	<div>
+		<h1>{q.title}</h1>
+		<p class="path">{q.path}</p>
+	</div>
+	{#if running}
+		<button class="button" type="button" disabled={busy} onclick={() => act(() => sendSignal('stop'))}>Stop the run</button>
+	{:else}
+		<button class="button primary" type="button" disabled={busy || q.error !== null} onclick={run}>
+			{q.runs.length > 0 ? 'Run again' : 'Run it'}
+		</button>
+	{/if}
+</header>
+
+{#if failure}<p class="failure" role="alert">{failure}</p>{/if}
+{#if lost}<p class="failure" role="alert">hh200 doesn’t answer, so this page may be out of date.</p>{/if}
+
+{#if q.error}
+	<pre class="failure" role="alert">{q.error}</pre>
+{:else}
+	{#if q.asked.length > 0}
+		<AskedQuote reading={q} selected={selectedPart} onselect={select} />
+	{:else if q.lines.length > 0}
+		<p class="path">
+			Nobody’s words are linked to this test yet. Quote them, and link each phrase to a line:
+			<code>&gt; [at the same time](#within)</code>
+		</p>
+	{/if}
+
+	<p class="ready">{readiness(q)}</p>
+
+	{#if unlinked.length > 0}
+		<p class="extra">
+			{q.asked.length > 0 ? 'Not in the question:' : 'Our test:'}
+			{#each unlinked as line (line.text)}
+				<button
+					type="button"
+					class:agreed={line.agreement?.covers}
+					aria-pressed={selectedLine === line}
+					onmouseenter={() => (chosen = { line: line.name })}
+					onfocus={() => (chosen = { line: line.name })}
+					onclick={() => (chosen = { line: line.name })}>{inWords(line)}</button
+				>
+			{/each}
+		</p>
+	{/if}
+
+	{#if selectedLine || selectedPart}
+		<section class="card details" aria-live="polite">
+			<LineDetails
+				words={selectedPart?.text ?? null}
+				lines={selectedLine ? [selectedLine] : selectedPart ? linesFor(selectedPart, q.lines) : []}
+			/>
+		</section>
+	{/if}
+{/if}
+
+{#if latest?.run.status === 'running'}
+	<section class="card running" role="status">
+		{#if running}
+			<strong>Running</strong>
+			{latest.requestCount.toLocaleString('en')} requests so far
+		{:else}
+			<strong>A run started at {new Date(latest.run.started_at * 1000).toLocaleString()} never finished.</strong>
+			It was probably killed.
+		{/if}
+	</section>
+{/if}
+
+{#if finished}
+	<h2>Latest answer</h2>
+	{#if !finished.sameScript}
+		<p class="path">The document has changed since this run, so the answer is about how it was then.</p>
+	{/if}
+	<AnswerCard answer={finished} />
+
+	<h2>Runs of this question</h2>
+	<div class="card runs">
+		<table>
+			<thead><tr><th>Run</th><th>Answer</th></tr></thead>
+			<tbody>
+				{#each q.runs as r (r.run.id)}
+					<tr>
+						<td><a href="/runs/{r.run.id}">{new Date(r.run.started_at * 1000).toLocaleString()}</a></td>
+						<td>{summarize(r).headline}</td>
+					</tr>
+				{/each}
+			</tbody>
+		</table>
+		{#if q.runCount > q.runs.length}<p class="path">The latest {q.runs.length} of {q.runCount}.</p>{/if}
+	</div>
+{/if}
+
+<details class="source">
+	<summary>{q.path} now</summary>
+	<pre>{q.source}</pre>
+</details>
+
+<style>
+	.up {
+		color: var(--accent-text);
+		font-size: 0.88rem;
+		font-weight: 700;
+		text-decoration: none;
+	}
+	header {
+		display: flex;
+		align-items: center;
+		justify-content: space-between;
+		gap: 1rem;
+		margin: 0.4rem 0 1.5rem;
+	}
+	header h1 {
+		margin: 0;
+		overflow-wrap: anywhere;
+	}
+	header .button {
+		flex: none;
+	}
+	.path {
+		margin: 0.35rem 0 0.75rem;
+		color: #64748b;
+		font-size: 0.88rem;
+		overflow-wrap: anywhere;
+	}
+	.ready {
+		margin: 0 0 1rem;
+		font-weight: 600;
+	}
+	.extra {
+		display: flex;
+		flex-wrap: wrap;
+		gap: 0.5rem;
+		align-items: center;
+		color: #64748b;
+		font-size: 0.88rem;
+	}
+	.extra button {
+		padding: 0.3rem 0.7rem;
+		border: 2px solid transparent;
+		border-radius: 0.6rem;
+		background: #dbe7ff;
+		color: #1e40af;
+		font-weight: 600;
+		cursor: pointer;
+	}
+	.extra button.agreed {
+		background: #d9f5e6;
+		color: #065f46;
+	}
+	.extra button[aria-pressed='true'] {
+		border-color: #111827;
+	}
+	/* Room for one line's details, so the page below mostly stays still on hover. */
+	.details {
+		min-height: 15.5rem;
+	}
+	.running {
+		margin-top: 1rem;
+		background: #fff7e6;
+	}
+	.failure {
+		padding: 0.75rem 1rem;
+		border-radius: 0.75rem;
+		background: #fef2f2;
+		color: #991b1b;
+		font-size: 0.88rem;
+		overflow-x: auto;
+	}
+	h2 {
+		margin: 2rem 0 0.75rem;
+	}
+	.runs table {
+		width: 100%;
+		border-collapse: collapse;
+		font-size: 0.88rem;
+	}
+	.runs th {
+		color: #64748b;
+		font-size: 0.78rem;
+		font-weight: 600;
+	}
+	.runs th,
+	.runs td {
+		padding: 0.5rem 1rem 0.5rem 0;
+		text-align: left;
+	}
+	.runs a {
+		color: var(--accent-text);
+		font-weight: 600;
+	}
+	.source {
+		margin-top: 2rem;
+		color: #64748b;
+		font-size: 0.88rem;
+	}
+	.source summary {
+		cursor: pointer;
+	}
+	.source pre {
+		overflow-x: auto;
+		padding: 1rem 1.25rem;
+		border-radius: 1rem;
+		background: #111827;
+		color: #dbe2ec;
+		font-size: 0.82rem;
+	}
+</style>

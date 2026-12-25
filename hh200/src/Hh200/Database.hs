@@ -188,6 +188,8 @@ migrations =
       ]
       -- 2: the script a run ran, as it was then. NULL for older runs.
     , [ AddColumn "runs" "script" "TEXT" ]
+      -- 3: a [Load] run's verdict, as JSON.
+    , [ AddColumn "runs" "verdict" "TEXT" ]
     ]
 
 -- | The schema version this binary writes: the number of 'migrations'.
@@ -327,6 +329,30 @@ getRunScript conn rid = do
     pure $ case rows of
         [Only source] -> source
         _ -> Nothing
+
+saveVerdict :: Connection -> Int64 -> Text -> IO ()
+saveVerdict conn rid verdict = execute conn "UPDATE runs SET verdict = ? WHERE id = ?" (verdict, rid)
+
+getRunVerdict :: Connection -> Int64 -> IO (Maybe Text)
+getRunVerdict conn rid = do
+    rows <- query conn "SELECT verdict FROM runs WHERE id = ?" (Only rid)
+    pure $ case rows of
+        [Only verdict] -> verdict
+        _ -> Nothing
+
+-- | How often a script was run, and its latest runs, newest first.
+runsOfScript :: Connection -> Text -> Int -> IO (Int, [RunRow])
+runsOfScript conn path most = do
+    counted <- query conn "SELECT count(*) FROM runs WHERE script_path = ?" (Only path)
+    rows <- query conn
+        "SELECT id, name, script_path, started_at, ended_at, status, concurrency, rate_limit, control_socket \
+        \FROM runs WHERE script_path = ? ORDER BY id DESC LIMIT ?" (path, most)
+    pure (sum [ n | Only n <- counted ], rows)
+
+countRequests :: Connection -> Int64 -> IO Int
+countRequests conn rid = do
+    rows <- query conn "SELECT count(*) FROM requests WHERE run_id = ?" (Only rid)
+    pure (sum [ n | Only n <- rows ])
 
 listRuns :: Connection -> IO [RunRow]
 listRuns conn = query_ conn "SELECT id, name, script_path, started_at, ended_at, status, concurrency, rate_limit, control_socket FROM runs ORDER BY started_at DESC"

@@ -1,7 +1,11 @@
 <script lang="ts">
 	import favicon from '$lib/assets/favicon.svg';
+	import { page } from '$app/state';
 
 	let { children } = $props();
+
+	const path = $derived(page.url.pathname);
+	const current = (here: boolean) => (here ? 'page' : undefined);
 </script>
 
 <svelte:head>
@@ -10,7 +14,7 @@
 
 <div class="app-shell">
 	<aside class="sidebar">
-		<a class="brand" href="/runs" aria-label="hh200 dashboard home">
+		<a class="brand" href="/" aria-label="hh200 dashboard home">
 			<span class="brand-mark">H</span>
 			<span>
 				<strong>hh200</strong>
@@ -20,16 +24,20 @@
 
 		<nav aria-label="Primary navigation">
 			<p class="nav-label">Workspace</p>
-			<a href="/runs" class="nav-link">
+			<a href="/" class="nav-link" aria-current={current(path === '/' || path === '/question')}>
+				<span class="nav-icon">?</span>
+				<span>Questions</span>
+			</a>
+			<a href="/runs" class="nav-link" aria-current={current(path.startsWith('/runs') && path !== '/runs/live')}>
 				<span class="nav-icon">▦</span>
 				<span>Runs</span>
 			</a>
-			<a href="/runs/live" class="nav-link">
+			<a href="/runs/live" class="nav-link" aria-current={current(path === '/runs/live')}>
 				<span class="nav-icon">◉</span>
 				<span>Live monitor</span>
 				<span class="nav-status">Soon</span>
 			</a>
-			<a href="/run" class="nav-link">
+			<a href="/run" class="nav-link" aria-current={current(path === '/run')}>
 				<span class="nav-icon">+</span>
 				<span>New run</span>
 			</a>
@@ -208,7 +216,8 @@
 	}
 
 	.nav-link:hover,
-	.nav-link:focus-visible {
+	.nav-link:focus-visible,
+	.nav-link[aria-current] {
 		background: #1e293b;
 		color: white;
 	}

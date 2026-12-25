@@ -16,7 +16,7 @@ module Hh200.Types
     , TraceEvent (..)
     , Log
     , Script (..)
-    , Load (..), Agreement (..), Question (..), Phrase (..), Spec (..), Bound (..), Limit (..)
+    , Load (..), Agreement (..), Question (..), Part (..), Phrase (..), quAsked, quPhrases, Spec (..), Bound (..), Limit (..)
     , DocIndex (..), emptyDocIndex
     , SrcPos, SrcSpan (..)
     , DiagCode (..), Diagnostic (..), diagCodeText
@@ -165,11 +165,19 @@ data Script = Script
   , index :: DocIndex
   } deriving (Show)
 
--- | A quote of whoever asked for the test, without its links.
-data Question = Question
-  { quAsked   :: Text
-  , quPhrases :: [Phrase]
-  } deriving (Show, Eq)
+-- | A quote of whoever asked for the test.
+newtype Question = Question { quParts :: [Part] }
+  deriving (Show, Eq)
+
+data Part = Words Text | Linked Phrase
+  deriving (Show, Eq)
+
+-- | The quote without its links.
+quAsked :: Question -> Text
+quAsked q = Text.concat [ case part of { Words t -> t; Linked p -> phText p } | part <- quParts q ]
+
+quPhrases :: Question -> [Phrase]
+quPhrases q = [ p | Linked p <- quParts q ]
 
 -- | Words of a question, and the names of the @[Load]@ and @[Specs]@ lines
 -- that stand for them.

@@ -5,6 +5,8 @@
   import ConcurrencyChart from '$lib/components/ConcurrencyChart.svelte';
   import { downloadRunDetail } from '$lib/export';
   import { observedConcurrency } from '$lib/ramp';
+  import AnswerCard from '$lib/components/AnswerCard.svelte';
+  import AskedQuote from '$lib/components/AskedQuote.svelte';
 
   let { data } = $props<{ data: { detail: RunDetail } }>();
   const run = $derived(data.detail.run);
@@ -20,6 +22,12 @@
   <h1>{run.name}</h1>
   <button class="button" type="button" onclick={download}>Download HTML</button>
 </header>
+
+{#if data.detail.question}<AskedQuote reading={data.detail.question} />{/if}
+{#if data.detail.verdict}
+  <AnswerCard answer={data.detail} />
+  <h2>The run</h2>
+{/if}
 
 <dl class="card">
   <div>

@@ -30,7 +30,7 @@ import qualified Data.Text.Encoding as TE
 import           Data.Maybe (isJust)
 import           Data.Text.Encoding.Error (lenientDecode)
 
-import Hh200.Types (Agreement (..), DiagCode (..), Load (..), Phrase (..), Question (..), Script(..), HostInfo(..), Snippet(..), defaultHostInfo, SrcPos, SrcSpan(..), DocIndex(..), Diagnostic(..), parseCount, parseDuration, trimQuotes)
+import Hh200.Types (Agreement (..), DiagCode (..), Load (..), Phrase (..), quPhrases, Script(..), HostInfo(..), Snippet(..), defaultHostInfo, SrcPos, SrcSpan(..), DocIndex(..), Diagnostic(..), parseCount, parseDuration, trimQuotes)
 import           L ( AlexPosn (..), LexError (..), Token (..)
                   , alexScanTokens, getPos, lexErrorMsg )
 import           P (ParseFailure (..), parse, stripRhs)

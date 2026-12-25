@@ -3,6 +3,11 @@ import type { RunDetail } from '$lib/types';
 import { decodeContent, escapeHtml, runDetailToHtml } from './export';
 
 const detail: RunDetail = {
+	verdict: null,
+	question: null,
+	requestCount: 1,
+	sameScript: true,
+	script: null,
 	run: {
 		id: 1,
 		name: 'alpha & <run>',

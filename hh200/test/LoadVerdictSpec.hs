@@ -116,11 +116,11 @@ spec = testGroup "Load verdicts"
             exits mkArgs { output = Just "-" } (script "ok") >>= (@?= ExitFailure 2)
             length <$> arrivals >>= (@?= before)
 
-    , testCase "the dashboard refuses such a script instead of ignoring its specs" $
+    , testCase "the dashboard refuses another load than the script's, as the command line does" $
         withTarget $ \_ _ _ -> withScript "[Load]\nusers: 2\nGET http://127.0.0.1:1/\n" $ \path -> do
-            r <- startRun RunRequest { reqName = "", reqScript = T.pack path, reqNvu = 1, reqDuration = 0, reqRampUp = 0 }
+            r <- startRun RunRequest { reqName = "", reqScript = T.pack path, reqNvu = 5, reqDuration = 0, reqRampUp = 0 }
             case r of
-                Left (StartRejected why) -> assertBool (T.unpack why) ("[Load]" `T.isInfixOf` why)
+                Left (StartRejected why) -> assertBool (T.unpack why) ("[Load] says how" `T.isPrefixOf` why)
                 other -> assertFailure (show other)
 
       -- Not reachable from outside: a machine out of files, and exact ranks.
@@ -135,6 +135,11 @@ spec = testGroup "Load verdicts"
         outcome (PercentileSpec "" 95 Below 95000) @?= Failed
         outcome (PercentileSpec "" 95 AtMost 94000) @?= Failed
         outcome (PercentileSpec "" 1 AtMost 1000) @?= Passed
+    , testCase "the most requests open at once, and who had started when, are counted" $ do
+        let v = judge (load 2 []) (results [Finished, Finished] [])
+                { rsPlanned = [0, 1], rsStarted = [0, 4], rsOpen = [(0, 2), (1, 3), (1.5, 2), (2, 5), (3, 4)] }
+        vdOpenAtOnce v @?= 3
+        [ row | row@(t, _, _) <- vdStarts v, t `elem` [0, 1, 4] ] @?= [(0, 1, 1), (1, 2, 1), (4, 2, 2)]
     , testCase "a percentage is of the users asked for" $ do
         let outcome n = vdOutcome (judge (load 200 [FailedSpec "" AtMost (PercentOfUsers 1)])
                 (results (replicate n WrongAnswer ++ replicate (200 - n) Finished) []))
@@ -143,7 +148,8 @@ spec = testGroup "Load verdicts"
   where
     load n specs = Load { loadUsers = n, loadWithin = 0, loadSpecs = specs, loadAgreed = [] }
     noFailures = FailedSpec "failed == 0" AtMost (Users 0)
-    results ends times = Results { rsEnds = ends, rsTimes = times, rsHealth = RunHealth (length ends) 0 False }
+    results ends times = Results { rsEnds = ends, rsTimes = times, rsHealth = RunHealth (length ends) 0 False
+                                    , rsPlanned = [], rsStarted = [], rsOpen = [] }
 
 headline :: Verdict -> Text
 headline = T.takeWhile (/= '\n') . vdReport

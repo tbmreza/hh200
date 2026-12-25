@@ -29,6 +29,7 @@ import qualified CurlFrontendSpec
 import qualified VariablesSpec
 import qualified VerdictSpec
 import qualified CorpusSpec
+import qualified QuestionsSpec
 import qualified ReleaseScriptSpec
 import qualified VersionSpec
 import qualified WireSpec
@@ -50,6 +51,7 @@ main = defaultMain $ localOption (NumThreads 1) $ testGroup "Hh200 Tests"
   , DatabaseSpec.spec
   , DiagnoseSpec.spec
   , DocumentSpec.spec
+  , QuestionsSpec.spec
   , ForegroundRunSpec.spec
   , EventStreamSpec.spec
   , WireSpec.spec
