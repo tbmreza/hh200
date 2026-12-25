@@ -40,7 +40,7 @@
 		<path class="line" d={path} />
 		<line class="axis" x1={PAD.left} y1={y(0)} x2={W - PAD.right} y2={y(0)} />
 		<text class="label" x={PAD.left - 6} y={y(maxActive)} text-anchor="end">{maxActive}</text>
-		<text class="label" x={x(tMax)} y={H - 6} text-anchor="end">{Math.round(tMax)}s</text>
+		<text class="label" x={x(tMax)} y={H - 6} text-anchor="end">{Math.round(tMax - tMin)}s</text>
 	</svg>
 {/if}
 
@@ -52,11 +52,11 @@
 	}
 	.line {
 		fill: none;
-		stroke: #7c3aed;
+		stroke: var(--accent);
 		stroke-width: 2;
 	}
 	.area {
-		fill: #7c3aed18;
+		fill: #ff6c3718;
 		stroke: none;
 	}
 	.axis {

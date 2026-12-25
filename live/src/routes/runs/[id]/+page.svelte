@@ -18,42 +18,90 @@
 
 <header class="page-head">
   <h1>{run.name}</h1>
-  <button type="button" onclick={download}>Download HTML</button>
+  <button class="button" type="button" onclick={download}>Download HTML</button>
 </header>
 
-<dl>
-  <dt>Status</dt>
-  <dd><StatusBadge status={run.status} /></dd>
-  <dt>Script path</dt>
-  <dd>{run.script_path}</dd>
-  <dt>Started at</dt>
-  <dd>{new Date(run.started_at * 1000).toLocaleString()}</dd>
-  <dt>Ended at</dt>
-  <dd>{run.ended_at ? new Date(run.ended_at * 1000).toLocaleString() : 'N/A'}</dd>
-  <dt>Concurrency</dt>
-  <dd>{run.concurrency}</dd>
-  <dt>Rate limit</dt>
-  <dd>{run.rate_limit}</dd>
-  <dt>Control socket</dt>
-  <dd>{run.control_socket}</dd>
+<dl class="card">
+  <div>
+    <dt>Status</dt>
+    <dd><StatusBadge status={run.status} /></dd>
+  </div>
+  <div>
+    <dt>Script path</dt>
+    <dd>{run.script_path}</dd>
+  </div>
+  <div>
+    <dt>Started at</dt>
+    <dd>{new Date(run.started_at * 1000).toLocaleString()}</dd>
+  </div>
+  <div>
+    <dt>Ended at</dt>
+    <dd>{run.ended_at ? new Date(run.ended_at * 1000).toLocaleString() : 'N/A'}</dd>
+  </div>
+  <div>
+    <dt>Concurrency</dt>
+    <dd>{run.concurrency}</dd>
+  </div>
+  <div>
+    <dt>Rate limit</dt>
+    <dd>{run.rate_limit}</dd>
+  </div>
+  <div>
+    <dt>Control socket</dt>
+    <dd>{run.control_socket}</dd>
+  </div>
 </dl>
 
 <h2>Concurrency</h2>
-<ConcurrencyChart points={concurrency} />
+<div class="card">
+  <ConcurrencyChart points={concurrency} />
+</div>
 
 <h2>Requests</h2>
 <RequestList requests={data.detail.requests} />
 
-<a href="/runs">&larr; Back to runs</a>
+<a class="back" href="/runs">&larr; Back to runs</a>
 
 <style>
   .page-head {
     display: flex;
-    align-items: baseline;
+    align-items: center;
     justify-content: space-between;
     gap: 1rem;
+    margin-bottom: 1.5rem;
   }
   .page-head h1 {
     margin: 0;
+    overflow-wrap: anywhere;
+  }
+  .page-head button {
+    flex: none;
+  }
+  dl {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(13rem, 1fr));
+    gap: 1.1rem 1.5rem;
+    margin: 0;
+  }
+  dt {
+    margin-bottom: 0.3rem;
+    color: #64748b;
+    font-size: 0.75rem;
+  }
+  dd {
+    margin: 0;
+    font-size: 0.88rem;
+    overflow-wrap: anywhere;
+  }
+  h2 {
+    margin: 2rem 0 0.75rem;
+  }
+  .back {
+    display: inline-block;
+    margin-top: 1.5rem;
+    color: var(--accent-text);
+    font-size: 0.84rem;
+    font-weight: 700;
+    text-decoration: none;
   }
 </style>

@@ -55,9 +55,9 @@
   }
 </script>
 
-<h1>Run</h1>
+<h1>New run</h1>
 
-<form>
+<form class="card">
   <label>
     Name
     <input type="text" bind:value={config.name} placeholder="my-run" />
@@ -92,6 +92,7 @@
   </ul>
 {/if}
 
+<section class="card">
 <h2>What we can foresee</h2>
 <dl>
   <dt>In-flight ceiling</dt>
@@ -109,8 +110,10 @@
 
 <h3>Ramp-up</h3>
 <ConcurrencyChart points={preview.rampCurve} />
+</section>
 
 <button
+  class="button primary"
   type="button"
   disabled={starting || plan?.scriptValid === false}
   onclick={submit}
@@ -127,44 +130,87 @@
 {/if}
 
 <style>
+  form,
+  section {
+    max-width: 44rem;
+    margin-bottom: 1.25rem;
+  }
   form {
     display: grid;
-    grid-template-columns: max-content 1fr;
-    gap: 0.5rem 1rem;
-    max-width: 32rem;
+    grid-template-columns: repeat(3, 1fr);
+    gap: 1.1rem 1rem;
   }
   label {
-    display: contents;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+    gap: 0.4rem;
+    color: #475569;
+    font-size: 0.8rem;
+    font-weight: 600;
+  }
+  label:nth-child(-n + 2) {
+    grid-column: 1 / -1;
   }
   input {
-    padding: 0.25rem 0.5rem;
+    width: 100%;
+    padding: 0.6rem 0.75rem;
+    border: 1px solid #cbd5e1;
+    border-radius: 0.6rem;
+    background: white;
+    color: #172033;
+    font-size: 0.9rem;
+    font-weight: 400;
+  }
+  input::placeholder {
+    color: #94a3b8;
+  }
+  input:focus {
+    border-color: var(--accent);
+    outline: 3px solid var(--accent-border);
+    outline-offset: 0;
+  }
+  section h2 {
+    margin-top: 0;
+  }
+  h3 {
+    margin: 1.5rem 0 0.75rem;
+    color: #1e293b;
+    font-size: 0.9rem;
   }
   dl {
     display: grid;
     grid-template-columns: max-content 1fr;
-    gap: 0.25rem 1rem;
-    max-width: 32rem;
+    gap: 0.5rem 1.5rem;
+    margin: 0;
+    font-size: 0.84rem;
   }
   dt {
-    color: #6b7280;
+    color: #64748b;
   }
   dd {
     margin: 0;
   }
-  button {
-    margin-top: 1rem;
-    padding: 0.5rem 1.5rem;
-  }
   .note {
-    color: #6b7280;
-    font-size: 0.9em;
+    color: #64748b;
+    font-size: 0.84rem;
   }
-  .error {
-    color: #b91c1c;
-  }
+  .error,
   .errors {
     color: #b91c1c;
-    margin: 0.5rem 0;
-    padding-left: 1.25rem;
+    font-size: 0.84rem;
+  }
+  .errors {
+    max-width: 44rem;
+    margin: 0 0 1.25rem;
+    padding: 0.75rem 1rem 0.75rem 2rem;
+    border: 1px solid #fecaca;
+    border-radius: 0.6rem;
+    background: #fef2f2;
+  }
+  @media (max-width: 700px) {
+    form {
+      grid-template-columns: 1fr;
+    }
   }
 </style>

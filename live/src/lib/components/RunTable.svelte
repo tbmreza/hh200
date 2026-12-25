@@ -81,14 +81,14 @@
 	}
 
 	tbody tr:hover {
-		background: #fafaff;
+		background: var(--accent-soft);
 	}
 
 	.run-link {
 		display: inline-flex;
 		align-items: center;
 		gap: 0.5rem;
-		color: #4f46e5;
+		color: var(--accent-text);
 		font-weight: 700;
 		text-decoration: none;
 	}
@@ -130,8 +130,8 @@
 		place-items: center;
 		margin-bottom: 1rem;
 		border-radius: 1rem;
-		background: #eef2ff;
-		color: #6366f1;
+		background: var(--accent-soft);
+		color: var(--accent);
 		font-size: 1.75rem;
 	}
 
@@ -146,7 +146,7 @@
 	}
 
 	.empty-state a {
-		color: #4f46e5;
+		color: var(--accent-text);
 		font-size: 0.82rem;
 		font-weight: 700;
 		text-decoration: none;

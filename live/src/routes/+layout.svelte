@@ -30,15 +30,10 @@
 				<span class="nav-status">Soon</span>
 			</a>
 			<a href="/run" class="nav-link">
-				<span class="nav-icon">＋</span>
+				<span class="nav-icon">+</span>
 				<span>New run</span>
 			</a>
 		</nav>
-
-		<div class="sidebar-foot">
-			<span class="pulse"></span>
-			<span>Dashboard online</span>
-		</div>
 	</aside>
 
 	<div class="content-shell">
@@ -47,7 +42,6 @@
 				<span class="topbar-kicker">Operations console</span>
 				<span class="topbar-title">Performance workspace</span>
 			</div>
-			<span class="environment"><span class="pulse"></span> Local environment</span>
 		</header>
 		<main>
 			{@render children()}
@@ -58,6 +52,16 @@
 <style>
 	:global(*) {
 		box-sizing: border-box;
+	}
+
+	/* The accent colour, in one place. `accent` fails contrast as text on white:
+	   use `accent-text` there. The favicon can't read these; it repeats them. */
+	:global(:root) {
+		--accent: #ff6c37;
+		--accent-text: #c2410c;
+		--accent-strong: #9a3412;
+		--accent-soft: #fff1eb;
+		--accent-border: #ffd0bd;
 	}
 
 	:global(html) {
@@ -79,6 +83,55 @@
 
 	:global(a) {
 		color: inherit;
+	}
+
+	:global(.button) {
+		padding: 0.5rem 0.9rem;
+		border: 1px solid #cbd5e1;
+		border-radius: 0.6rem;
+		background: white;
+		color: #334155;
+		font-size: 0.84rem;
+		font-weight: 600;
+		cursor: pointer;
+		transition: background 150ms ease, border-color 150ms ease;
+	}
+
+	:global(.button:hover:not(:disabled)) {
+		border-color: var(--accent);
+		background: var(--accent-soft);
+	}
+
+	:global(.button.primary) {
+		padding: 0.65rem 1.75rem;
+		border-color: var(--accent-text);
+		background: var(--accent-text);
+		color: white;
+	}
+
+	:global(.button.primary:hover:not(:disabled)) {
+		border-color: var(--accent-strong);
+		background: var(--accent-strong);
+	}
+
+	:global(.button:disabled) {
+		border-color: #e2e8f0;
+		background: #e2e8f0;
+		color: #64748b;
+		cursor: not-allowed;
+	}
+
+	:global(:focus-visible) {
+		outline: 2px solid var(--accent);
+		outline-offset: 2px;
+	}
+
+	:global(.card) {
+		padding: 1.25rem 1.5rem;
+		border: 1px solid #e6eaf1;
+		border-radius: 1rem;
+		background: white;
+		box-shadow: 0 10px 28px #17203308;
 	}
 
 	.app-shell {
@@ -110,10 +163,10 @@
 		height: 2.25rem;
 		place-items: center;
 		border-radius: 0.75rem;
-		background: linear-gradient(135deg, #7c3aed, #4f46e5);
+		background: linear-gradient(135deg, var(--accent), var(--accent-text));
 		font-size: 1.15rem;
 		font-weight: 800;
-		box-shadow: 0 8px 20px #4f46e544;
+		box-shadow: 0 8px 20px #ff6c3744;
 	}
 
 	.brand strong,
@@ -162,7 +215,7 @@
 
 	.nav-icon {
 		width: 1.25rem;
-		color: #818cf8;
+		color: var(--accent);
 		font-size: 1rem;
 		text-align: center;
 	}
@@ -174,26 +227,6 @@
 		border-radius: 999px;
 		color: #64748b;
 		font-size: 0.62rem;
-	}
-
-	.sidebar-foot {
-		display: flex;
-		align-items: center;
-		gap: 0.5rem;
-		margin-top: auto;
-		padding: 1rem 0.75rem 0;
-		border-top: 1px solid #1e293b;
-		color: #64748b;
-		font-size: 0.72rem;
-	}
-
-	.pulse {
-		display: inline-block;
-		width: 0.45rem;
-		height: 0.45rem;
-		border-radius: 50%;
-		background: #34d399;
-		box-shadow: 0 0 0 4px #34d3991f;
 	}
 
 	.content-shell {
@@ -218,7 +251,7 @@
 
 	.topbar-kicker {
 		margin-bottom: 0.2rem;
-		color: #7c3aed;
+		color: var(--accent-text);
 		font-size: 0.65rem;
 		font-weight: 800;
 		letter-spacing: 0.12em;
@@ -230,14 +263,6 @@
 		font-size: 0.8rem;
 	}
 
-	.environment {
-		display: flex;
-		align-items: center;
-		gap: 0.5rem;
-		color: #64748b;
-		font-size: 0.75rem;
-	}
-
 	:global(main) {
 		width: min(1180px, 100%);
 		margin: 0 auto;
@@ -245,7 +270,7 @@
 	}
 
 	:global(h1) {
-		margin: 0;
+		margin: 0 0 1.5rem;
 		color: #111827;
 		font-size: clamp(1.8rem, 3vw, 2.5rem);
 		letter-spacing: -0.045em;
@@ -271,8 +296,7 @@
 		.brand strong,
 		.brand small,
 		.nav-label,
-		.nav-link span:not(.nav-icon),
-		.sidebar-foot span:not(.pulse) {
+		.nav-link span:not(.nav-icon) {
 			display: none;
 		}
 
@@ -281,16 +305,8 @@
 			width: 48px;
 		}
 
-		.sidebar-foot {
-			padding-inline: 0;
-		}
-
 		.topbar {
 			padding-inline: 1.25rem;
-		}
-
-		.environment {
-			display: none;
 		}
 	}
 </style>
