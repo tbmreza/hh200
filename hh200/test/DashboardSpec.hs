@@ -1,12 +1,13 @@
 {-# LANGUAGE OverloadedStrings #-}
+{-# LANGUAGE ScopedTypeVariables #-}
 
 -- | What the dashboard's pages and API answer: runs and requests read from the
 -- database, scripts started and refused, control words forwarded, and the
--- built front end served from the binary.
+-- built front end served from the binary. Only this machine can ask.
 module DashboardSpec (spec) where
 
-import           Control.Concurrent (MVar, forkIO, newEmptyMVar, putMVar, takeMVar)
-import           Control.Exception (finally)
+import           Control.Concurrent (MVar, forkIO, killThread, newEmptyMVar, putMVar, takeMVar, threadDelay)
+import           Control.Exception (IOException, bracket, finally, try)
 import           Data.Aeson (Value (..), decodeStrict)
 import qualified Data.ByteString as BS
 import qualified Data.ByteString.Char8 as BSC
@@ -23,9 +24,10 @@ import           System.Timeout (timeout)
 import           Test.Tasty
 import           Test.Tasty.HUnit
 
-import           Hh200.Dashboard (controlSocketPath)
+import           Hh200.Dashboard (controlSocketPath, startServer)
 import           Support.Dashboard (getLbs, postLbs, runReq, withDashboard)
 import           Support.Env (withEnvVar, withScript, withSocketPath, withTempDir, withTestDb, withoutEnvVar)
+import           Support.Script (refusedPort)
 
 --------------------------------------------------------------------------------
 -- Harness
@@ -69,7 +71,32 @@ spec = testGroup "Dashboard"
   , testStaticHashedAsset
   , testStaticDev
   , testStaticOutsideProject
+  , testLocalOnly
   ]
+
+-- The server has no login, so it must not answer on the machine's other
+-- addresses. 127.0.0.2 stands for them: Linux accepts connections to it only
+-- for a server that listens on every address.
+testLocalOnly :: TestTree
+testLocalOnly = testCase "the dashboard listens on 127.0.0.1 only" $ do
+    port <- refusedPort
+    bracket (forkIO (startServer port)) killThread $ \_ -> do
+        up <- timeout 5000000 (untilConnects port)
+        assertEqual "answers on 127.0.0.1" (Just ()) up
+        other <- connects (127, 0, 0, 2) port
+        assertBool "must not answer on 127.0.0.2" (not other)
+  where
+    untilConnects port = do
+        ok <- connects (127, 0, 0, 1) port
+        if ok then pure () else threadDelay 20000 >> untilConnects port
+
+    connects addr port = do
+        r <- try $ timeout 1000000 $
+            bracket (socket AF_INET Stream defaultProtocol) close $ \s ->
+                connect s (SockAddrInet (fromIntegral port) (tupleToHostAddress addr))
+        pure $ case r of
+            Left (_ :: IOException) -> False
+            Right done              -> done == Just ()
 
 testRunsEmpty :: TestTree
 testRunsEmpty = testCase "GET /api/runs returns an empty list" $ do

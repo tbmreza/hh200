@@ -16,6 +16,7 @@ and this project adheres to the
 
 ### Changed
 
+- `hh200 browse` listens on 127.0.0.1 only. It used to answer anyone on the network, with no login.
 - A script that doesn't compile is reported with its file, line and column, the source line, and a
   hint for common mistakes, instead of a list of parser tokens. `hh200` then exits with 2, and
   nothing was sent; a failed request or check still exits with 1. `--curl` snippets do the same.

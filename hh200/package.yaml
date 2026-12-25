@@ -105,6 +105,7 @@ library:
   - optparse-applicative
   - scotty
   - wai
+  - warp
   - mime-types
   - lsp
   - co-log-core

@@ -26,8 +26,9 @@ import           Network.HTTP.Types.Status (status404, status400, status409, sta
 import           Network.HTTP.Types (hContentType, methodGet, methodHead, status200)
 import           Network.Mime (defaultMimeLookup)
 import           Network.Wai (Middleware, pathInfo, requestMethod, responseLBS)
+import           Network.Wai.Handler.Warp (setHost, setPort)
 import           System.Environment (lookupEnv)
-import           Web.Scotty (ScottyM, scotty, regex, pathParam)
+import           Web.Scotty (Options (settings), ScottyM, defaultOptions, pathParam, regex, scottyOpts)
 import qualified Web.Scotty as Server
 
 import           Hh200.Control (controlSocketPath, controlSocketWriter)
@@ -50,11 +51,15 @@ import           Hh200.Runner (StartError (..), runPlan, startRun)
 -- POST /sig               Receives pause/resume/stop, forwards to UDS
 -- GET /*                  SvelteKit static SPA
 
+-- | Serve the dashboard to this machine only: it has no login, and it starts
+-- runs and reads scripts for whoever asks.
 startServer :: Int -> IO ()
 startServer port = do
     isDev <- fmap (== Just "1") (lookupEnv "DEV")
     putStrLn $ "hh200 dashboard listening on http://localhost:" ++ show port
-    scotty port (dashboardRoutes isDev)
+    scottyOpts (local defaultOptions) (dashboardRoutes isDev)
+  where
+    local opts = opts { settings = setHost "127.0.0.1" (setPort port (settings opts)) }
 
 -- | The dashboard's WAI route table, parameterized by dev mode so tests can
 -- exercise both the static-file (prod) and no-static-file (dev) behavior.
