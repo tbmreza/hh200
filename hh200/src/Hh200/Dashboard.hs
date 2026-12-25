@@ -15,6 +15,7 @@ import           Control.Monad (forever, unless)
 import           Control.Monad.IO.Class (liftIO)
 import qualified Data.ByteString as BS
 import qualified Data.ByteString.Builder as B
+import qualified Data.ByteString.Char8 as B8
 import qualified Data.ByteString.Lazy as BL
 import           Data.Aeson (object, encode, (.=), eitherDecode, Value(..))
 import           Data.FileEmbed (embedDir, makeRelativeToProject)
@@ -22,10 +23,10 @@ import           Data.List (intercalate)
 import qualified Data.HashMap.Strict as Map
 import           Data.Text (Text, unpack)
 import qualified Data.Text as T
-import           Network.HTTP.Types.Status (status404, status400, status409, status422, status500)
+import           Network.HTTP.Types.Status (status403, status404, status400, status409, status422, status500)
 import           Network.HTTP.Types (hContentType, methodGet, methodHead, status200)
 import           Network.Mime (defaultMimeLookup)
-import           Network.Wai (Middleware, pathInfo, requestMethod, responseLBS)
+import           Network.Wai (Middleware, pathInfo, requestHeaderHost, requestHeaders, requestMethod, responseLBS)
 import           Network.Wai.Handler.Warp (setHost, setPort)
 import           System.Environment (lookupEnv)
 import           Web.Scotty (Options (settings), ScottyM, defaultOptions, pathParam, regex, scottyOpts)
@@ -65,6 +66,7 @@ startServer port = do
 -- exercise both the static-file (prod) and no-static-file (dev) behavior.
 dashboardRoutes :: Bool -> ScottyM ()
 dashboardRoutes isDev = do
+    Server.middleware onlyOwnPages
     unless isDev $
         Server.middleware serveEmbedded
 
@@ -161,6 +163,20 @@ dashboardRoutes isDev = do
         unless isDev $ do
             Server.setHeader "Content-Type" "text/html; charset=utf-8"
             Server.raw (BL.fromStrict spaIndex)
+
+-- | Refuse what other websites ask of the dashboard. They can reach it through
+-- the user's browser, which runs on this machine. A page of theirs sends its
+-- own address as the @Origin@; one that points its own host name at 127.0.0.1
+-- sends that name as the @Host@.
+onlyOwnPages :: Middleware
+onlyOwnPages app req respond = case requestHeaderHost req of
+    Just host | isLocal host, all (== "http://" <> host) origins -> app req respond
+    _ -> respond $ responseLBS status403 [(hContentType, "application/json")] $
+            encode (object ["error" .= ("this request didn't come from the dashboard's own page; open it at http://localhost" :: Text)])
+  where
+    origins = [ value | ("Origin", value) <- requestHeaders req ]
+    isLocal host = any (\name -> maybe False isPort (BS.stripPrefix name host)) ["localhost", "127.0.0.1", "[::1]"]
+    isPort rest = BS.null rest || (B8.take 1 rest == ":" && B8.all (`elem` ['0' .. '9']) (B8.drop 1 rest))
 
 -- | The SvelteKit build in @min/@, embedded at compile time so the dashboard
 -- works from any working directory. Keys are paths relative to @min/@.

@@ -3,7 +3,8 @@
 
 -- | What the dashboard's pages and API answer: runs and requests read from the
 -- database, scripts started and refused, control words forwarded, and the
--- built front end served from the binary. Only this machine can ask.
+-- built front end served from the binary. Only this machine can ask, and no
+-- other website through its browser.
 module DashboardSpec (spec) where
 
 import           Control.Concurrent (MVar, forkIO, killThread, newEmptyMVar, putMVar, takeMVar, threadDelay)
@@ -72,7 +73,37 @@ spec = testGroup "Dashboard"
   , testStaticDev
   , testStaticOutsideProject
   , testLocalOnly
+  , testOtherSites
   ]
+
+-- What a browser sends for a page of another site, one whose name points at
+-- 127.0.0.1, and the dashboard's own page (behind Vite's proxy too).
+testOtherSites :: TestTree
+testOtherSites = testCase "a request from another website is refused, and starts nothing" $
+    withTestDb False $ withScript "GET http://localhost:1/x\nHTTP 200\n" $ \fp ->
+        withDashboard False $ \mgr port -> do
+            let own = "localhost:" <> BSC.pack (show port)
+                start headers = do
+                    req <- HC.parseRequest ("http://127.0.0.1:" ++ show port ++ "/api/run")
+                    statusCode . HC.responseStatus <$> HC.httpLbs req
+                        { HC.method = "POST", HC.requestHeaders = headers
+                        , HC.requestBody = HC.RequestBodyLBS (runReq fp 1 0) } mgr
+            refused <- mapM start
+                [ [("Host", own), ("Origin", "https://evil.example")]
+                , [("Host", own), ("Origin", "null")]
+                , [("Host", own), ("Origin", "http://localhost:3000")]
+                , [("Host", "evil.example:8089"), ("Origin", "http://evil.example:8089")]
+                , [("Host", "localhost.evil.example")]
+                ]
+            refused @?= replicate 5 403
+            runs <- getLbs mgr port "/api/runs"
+            assertBodyContains "\"runs\":[]" runs
+            accepted <- mapM start
+                [ [("Host", own), ("Origin", "http://" <> own)]
+                , [("Host", "localhost:5173"), ("Origin", "http://localhost:5173")]
+                , []
+                ]
+            accepted @?= replicate 3 200
 
 -- The server has no login, so it must not answer on the machine's other
 -- addresses. 127.0.0.2 stands for them: Linux accepts connections to it only

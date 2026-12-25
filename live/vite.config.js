@@ -7,7 +7,8 @@ export default defineConfig({
   // Development mode HMR.
   server: {
     proxy: {
-      '/api': 'http://localhost:8089'
+      // hh200 refuses requests whose Origin isn't their Host, so keep the Host.
+      '/api': { target: 'http://localhost:8089', changeOrigin: false }
     }
   }
 });
